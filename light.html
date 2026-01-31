@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>illumination test!</title>
+</head>
+<body>
+<textarea id="coolStuff" rows="52" cols="52">
+</textarea>
+
+</body>
+<script>  
+
+  const coolStuffElement = document.getElementById('coolStuff');
+  const emptyChar = ".";
+  const lightChar = "x";
+  const playerChar = "@";
+  const wallChar = "1";
+  const height = 50;
+  const width = 50;
+  const room = [];
+
+  for( let y = 0; y <= height; y++){
+    room[y] = [];
+    for( let x = 0; x <= width; x++){
+      room[y][x] = room[y][x] || emptyChar;
+    }
+  }
+   
+  //setup barriers
+
+  {
+  //--------------------------
+    room[39][10] = wallChar; 
+    room[40][10] = wallChar; 
+    room[41][10] = wallChar; 
+    room[42][10] = wallChar; 
+    //room[43][10] = wallChar; 
+    room[44][10] = wallChar; 
+    room[45][10] = wallChar; 
+    room[46][10] = wallChar; 
+    room[47][10] = wallChar; 
+
+    room[47][11] = wallChar; 
+    room[47][12] = wallChar; 
+    room[47][13] = wallChar; 
+    room[47][14] = wallChar; 
+    room[47][15] = wallChar; 
+
+    room[47][17] = wallChar; 
+    room[47][18] = wallChar; 
+    room[47][19] = wallChar; 
+    room[47][20] = wallChar; 
+    room[47][21] = wallChar; 
+
+
+    //--------------------------
+    room[5][35] = wallChar; 
+    room[6][35] = wallChar; 
+    room[7][35] = wallChar; 
+    room[8][35] = wallChar; 
+    room[9][35] = wallChar; 
+    room[10][35] = wallChar; 
+    
+    room[5][37] = wallChar; 
+    room[6][37] = wallChar; 
+    room[7][37] = wallChar; 
+    room[8][37] = wallChar; 
+    room[9][37] = wallChar; 
+    room[10][37] = wallChar; 
+
+    room[5][40] = wallChar; 
+    room[6][40] = wallChar; 
+    room[7][40] = wallChar; 
+    room[8][40] = wallChar; 
+    room[9][40] = wallChar; 
+    room[10][40] = wallChar; 
+
+    //--------------------------
+    room[5][5] = wallChar; 
+    room[5][6] = wallChar; 
+    room[5][7] = wallChar; 
+    room[5][8] = wallChar; 
+    room[5][9] = wallChar; 
+    room[5][10] = wallChar; 
+
+    room[7][5] = wallChar; 
+    room[7][6] = wallChar; 
+    room[7][7] = wallChar; 
+    room[7][8] = wallChar; 
+    room[7][9] = wallChar; 
+    room[7][10] = wallChar; 
+
+    room[10][5] = wallChar; 
+    room[10][6] = wallChar; 
+    room[10][7] = wallChar; 
+    room[10][8] = wallChar; 
+    room[10][9] = wallChar; 
+    room[10][10] = wallChar;  
+
+    //--------------------------  
+    room[40][40] = wallChar; 
+    room[40][41] = wallChar; 
+    room[40][42] = wallChar; 
+    room[40][43] = wallChar; 
+    
+    room[40][46] = wallChar; 
+    room[40][47] = wallChar;  
+    room[40][48] = wallChar;  
+    room[40][49] = wallChar; 
+    
+    room[37][43] = wallChar; 
+    room[37][44] = wallChar; 
+    room[37][45] = wallChar; 
+    room[37][46] = wallChar; 
+
+    room[43][43] = wallChar; 
+    room[43][44] = wallChar; 
+    room[43][45] = wallChar; 
+    room[43][46] = wallChar; 
+  }
+
+  const lightRadius = 5;
+  const player = {
+    x: 24, //Math.round(0.5 * width),
+    y: 25  //Math.round(0.5 * height)
+  };
+
+  const isInBounds = ( x, y ) => {
+    return x >= 0 && x < width && y >= 0 && y < height;
+  }
+
+  const getPointOnCircleAroundCenterAtRadius = ( a, b, r, sign, radiusOffset ) => {
+    const x = a + radiusOffset,
+      yPrecursor = ( a**2 * -1 ) + // -x^2
+          ( 2 * a * x ) + // 2ax 
+          (r)**2 - // r^2
+          x**2 // x^2
+      y = b + Math.round( 
+        Math.sqrt( 
+          Math.abs( yPrecursor )
+          //yPrecursor
+        ) * sign
+      );
+
+      /*
+          const x = a + radiusOffset,
+      negASquared = ( a**2 * -1 ),
+      twoAX = ( 2 * a * x ),
+      rSquared = (r)**2,
+      yPrecursor = negASquared + // -a^2
+          twoAX + // 2ax 
+          rSquared - // r^2
+          x//**2 // x
+      y = b + Math.round(
+        Math.sqrt( 
+          //Math.abs( yPrecursor )
+          yPrecursor
+        ) * sign
+      );
+      */
+    if( !x || !y ){
+      console.log( { x, y, r, sign, ro: radiusOffset, yp: yPrecursor } );
+    }
+    return { x, y }; 
+  }
+
+  const illuminatePosition = ( x, y ) => {
+    const newRoom = JSON.parse(JSON.stringify(room));
+    let shouldBreak = false;
+    //for every point on the outer edge of the radius
+    let rise, run, slope, xEdgeCoord, yEdgeCoord;
+    let yPos, xPos;    
+    //for each point along the horizontal? axis
+    let totalIteerations = 0
+    let edgePoints = [];
+    // good
+    for( let direction = 0; direction < 2; direction++ ){
+      //my solution to just do this for -1 and 1 to both add, and remove the lightRadius from secondCoordEdge below
+      for( let radiusModifier = -1; radiusModifier < 2; radiusModifier += 2 ){  
+        for( let radiusOffset = lightRadius * -1; radiusOffset < lightRadius; radiusOffset++ ){
+          // good for square
+          // xEdgeCoord = x + ( direction ? radiusOffset : ( lightRadius * radiusModifier ) );
+          // yEdgeCoord = y + ( direction ? ( lightRadius * radiusModifier) : radiusOffset );
+          
+          if( direction ) {
+            ({ x: xEdgeCoord, y: yEdgeCoord } = getPointOnCircleAroundCenterAtRadius( x, y, lightRadius, radiusModifier, radiusOffset ));
+          } else {
+            ({ x: yEdgeCoord, y: xEdgeCoord } = getPointOnCircleAroundCenterAtRadius( y, x, lightRadius, radiusModifier, radiusOffset ));
+          }
+
+          newRoom[ yEdgeCoord ][ xEdgeCoord ] = "X";
+
+          edgePoints.push( { x: xEdgeCoord, y: yEdgeCoord } );
+          //calculate the rise and run (slope components)
+          rise = Math.round( y - yEdgeCoord ); 
+          run = Math.round( x - xEdgeCoord );
+                    
+          //the names "rise" and "run" are now relative to a moving referece frame b/c of firstCoord and secondCoord being dynamic
+          slope = rise / run;
+          
+          if( slope >= 1 || slope <= -1 ){
+          //   // good
+            for( let stepTowards = 1; stepTowards < lightRadius-3; stepTowards++ ){ //Math.abs(rise)
+            //for( let stepTowards = 1; stepTowards <= Math.abs( rise ); stepTowards++ ){ //Math.abs(rise)
+              shouldBreak = false; 
+              // yPos = y + ( stepTowards * Math.sign( rise ) ); 
+              // xPos = x + Math.round( stepTowards * ( 1 / slope ) );
+              
+              ({ x: xPos, y: yPos } = getPointOnCircleAroundCenterAtRadius( x, y, stepTowards, radiusModifier, radiusOffset ));
+              //xPos++;
+              //yPos--;
+
+              if( isInBounds( xPos, yPos ) ){
+                if( newRoom[ yPos ][ xPos ] !== wallChar ){
+                  newRoom[ yPos ][ xPos ] = "O"; //lightChar;
+                } else {
+                  //debugger;
+                  const currChar = newRoom[ yPos ][ xPos ];
+                  const thing = [wallChar, lightChar].includes( newRoom[ yPos ][ xPos ] );
+                  shouldBreak = true;
+                  break;
+                }            
+              } else {
+                //debugger;
+                shouldBreak = true;
+                break;
+              }        
+              if( shouldBreak ){
+                  break;
+              }
+            }
+          } else {
+            // // good
+            for( let stepTowards = 1; stepTowards < lightRadius-3; stepTowards++ ){   //Math.abs(rise)
+            //for( let stepTowards = 1; stepTowards < Math.sign( run ); stepTowards++ ){   //Math.abs(rise)
+              shouldBreak = false; 
+              // yPos = y + Math.round( stepTowards * (slope) ); 
+              // xPos = x + (stepTowards * Math.sign( run ));
+              
+              ({ x: yPos, y: xPos } = getPointOnCircleAroundCenterAtRadius( y, x, stepTowards, radiusModifier, radiusOffset ));
+              //xPos++;
+              //yPos--;
+
+              if( isInBounds( xPos, yPos ) ){
+                if( newRoom[ yPos ][ xPos ] !== wallChar ){
+                  newRoom[ yPos ][ xPos ] = "O";//lightChar;
+                } else {
+                  const currChar = newRoom[ yPos ][ xPos ];
+                  const thing = [wallChar, lightChar].includes( newRoom[ yPos ][ xPos ] );
+                  shouldBreak = true;
+                  break;
+                }            
+              } else {
+                shouldBreak = true;
+                break;
+              }        
+              if( shouldBreak ){
+                  break;
+              }
+            }
+          }
+        }
+      }
+    }
+    
+    // console.log( 
+    //   edgePoints.reduce( (acc,item)=>{return acc+`${item.x},${item.y}\n`},'')
+    // );
+    return newRoom;
+  };
+    
+  const render = ( roomState ) => {
+    const rendered = JSON.stringify(roomState).replaceAll("],", "],\n").replace( /[[\]\",]/g, "");
+    coolStuffElement.value = rendered;
+    //console.log( rendered );
+  };
+
+  const movePlayer = ( x, y ) => {
+    //console.log( `moving to ( x: ${x}, y: ${y})`, room[player.y] );
+    room[player.y][player.x] = emptyChar;
+    player.y += y;
+    player.x += x;
+    room[player.y][player.x] = playerChar;
+    
+    render( illuminatePosition(player.x, player.y) );
+  }
+
+  //calls illuminate AND render
+  movePlayer( 0, 0 );
+
+  const keydownHandler = (event) => {
+    console.log({key: event.key});
+    switch(event.key){
+      case "ArrowUp":
+      case "8":
+        //console.log( "up" );
+        movePlayer( 0, -1 );
+        break;
+      case "ArrowDown":
+      case "2":
+        movePlayer( 0, 1 );
+        //console.log( "down" );
+        break;
+      case "ArrowLeft":
+      case "4":
+        movePlayer( -1, 0 );
+        //console.log( "left" );
+        break;
+      case "ArrowRight":
+      case "6":
+        movePlayer( 1, 0 );
+        //console.log( "right" );
+        break;
+      case "Home":
+      case "7":
+        movePlayer( -1, -1 );
+        //console.log( "upLeft" );
+        break;
+      case "PageUp":
+      case "9":
+        movePlayer( 1, -1 );
+        //console.log( "upRight" );
+        break;
+      case "PageDown":
+      case "3":
+        movePlayer( 1, 1 );
+        //console.log( "downRight" );
+        break;
+      case "End":
+      case "1":
+        movePlayer( -1, 1 );
+        //console.log( "downLeft" );
+        break;
+    }
+    
+  };
+  window.addEventListener( "keydown", keydownHandler );
+      
+</script>
+</html>
+      

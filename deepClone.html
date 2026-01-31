@@ -1,0 +1,43 @@
+
+<html>
+
+<script>
+const thing = { r: () => {console.log( "meep" )}, o: "fools", a: 1, b:2, c: 3, e: {f: 6}, g: [9,8,{n:[{a:""}]}]  };
+
+//so long as you're only using primitives, arrays, and objects, no sets/maps/symbols etc..
+const deepClone = ( obj ) => {
+  if( typeof obj !== "object" ){
+    return obj;
+  } else {
+    let newObj;
+    if(obj.constructor.name === "Array"){
+      newObj = [];
+    } else {
+      newObj = {}
+    }
+    for( key in obj ){
+      newObj[key] = deepClone( obj[ key ] );
+    }
+    return newObj;
+  }
+}
+
+console.log( JSON.stringify( thing ) );
+
+const deepThing2 = deepClone( thing );
+
+deepThing2.d = 5;
+deepThing2.e.f = 8;
+deepThing2.g.push(2);
+deepThing2.g[2].n[0].a = "world";
+deepThing2.r = ()=>{console.log("moop")};
+
+console.log( JSON.stringify( thing ) );
+console.log( JSON.stringify( deepThing2 ) );
+
+
+thing.r();
+deepThing2.r();
+
+</script>
+</html>
