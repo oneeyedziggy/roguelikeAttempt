@@ -127,7 +127,7 @@
   };
 
   const isInBounds = ( x, y ) => {
-    return x >= 0 && x < width && y >= 0 && y < height;
+    return x >= 0 && x <= width && y >= 0 && y <= height;
   }
 
   const getPointOnCircleAroundCenterAtRadius = ( a, b, r, sign, radiusOffset ) => {
@@ -165,108 +165,81 @@
     return { x, y }; 
   }
 
+  // Cast a ray from start to end, illuminating tiles and stopping at walls
+  const castRay = (startX, startY, endX, endY, newRoom) => {
+    const dx = Math.abs(endX - startX);
+    const dy = Math.abs(endY - startY);
+    const sx = startX < endX ? 1 : -1;
+    const sy = startY < endY ? 1 : -1;
+    let err = dx - dy;
+    let x = startX;
+    let y = startY;
+    
+    while(true) {
+      // Check bounds
+      if(!isInBounds(x, y)) {
+        break;
+      }
+      
+      // Stop if we hit a wall
+      if(newRoom[y][x] === wallChar) {
+        break;
+      }
+      
+      // Illuminate this tile
+      if(newRoom[y][x] !== playerChar) {
+        newRoom[y][x] = lightChar;
+      }
+      
+      // Stop if we've reached the end point
+      if(x === endX && y === endY) {
+        break;
+      }
+      
+      // Bresenham's line algorithm step
+      const e2 = 2 * err;
+      if(e2 > -dy) {
+        err -= dy;
+        x += sx;
+      }
+      if(e2 < dx) {
+        err += dx;
+        y += sy;
+      }
+    }
+  };
+
   const illuminatePosition = ( x, y ) => {
     const newRoom = JSON.parse(JSON.stringify(room));
-    let shouldBreak = false;
-    //for every point on the outer edge of the radius
-    let rise, run, slope, xEdgeCoord, yEdgeCoord;
-    let yPos, xPos;    
-    //for each point along the horizontal? axis
-    let totalIteerations = 0
-    let edgePoints = [];
-    // good
-    for( let direction = 0; direction < 2; direction++ ){
-      //my solution to just do this for -1 and 1 to both add, and remove the lightRadius from secondCoordEdge below
-      for( let radiusModifier = -1; radiusModifier < 2; radiusModifier += 2 ){  
-        for( let radiusOffset = lightRadius * -1; radiusOffset < lightRadius; radiusOffset++ ){
-          // good for square
-          // xEdgeCoord = x + ( direction ? radiusOffset : ( lightRadius * radiusModifier ) );
-          // yEdgeCoord = y + ( direction ? ( lightRadius * radiusModifier) : radiusOffset );
-          
-          if( direction ) {
-            ({ x: xEdgeCoord, y: yEdgeCoord } = getPointOnCircleAroundCenterAtRadius( x, y, lightRadius, radiusModifier, radiusOffset ));
-          } else {
-            ({ x: yEdgeCoord, y: xEdgeCoord } = getPointOnCircleAroundCenterAtRadius( y, x, lightRadius, radiusModifier, radiusOffset ));
-          }
-
-          newRoom[ yEdgeCoord ][ xEdgeCoord ] = "X";
-
-          edgePoints.push( { x: xEdgeCoord, y: yEdgeCoord } );
-          //calculate the rise and run (slope components)
-          rise = Math.round( y - yEdgeCoord ); 
-          run = Math.round( x - xEdgeCoord );
-                    
-          //the names "rise" and "run" are now relative to a moving referece frame b/c of firstCoord and secondCoord being dynamic
-          slope = rise / run;
-          
-          if( slope >= 1 || slope <= -1 ){
-          //   // good
-            for( let stepTowards = 1; stepTowards < lightRadius-3; stepTowards++ ){ //Math.abs(rise)
-            //for( let stepTowards = 1; stepTowards <= Math.abs( rise ); stepTowards++ ){ //Math.abs(rise)
-              shouldBreak = false; 
-              // yPos = y + ( stepTowards * Math.sign( rise ) ); 
-              // xPos = x + Math.round( stepTowards * ( 1 / slope ) );
-              
-              ({ x: xPos, y: yPos } = getPointOnCircleAroundCenterAtRadius( x, y, stepTowards, radiusModifier, radiusOffset ));
-              //xPos++;
-              //yPos--;
-
-              if( isInBounds( xPos, yPos ) ){
-                if( newRoom[ yPos ][ xPos ] !== wallChar ){
-                  newRoom[ yPos ][ xPos ] = "O"; //lightChar;
-                } else {
-                  //debugger;
-                  const currChar = newRoom[ yPos ][ xPos ];
-                  const thing = [wallChar, lightChar].includes( newRoom[ yPos ][ xPos ] );
-                  shouldBreak = true;
-                  break;
-                }            
-              } else {
-                //debugger;
-                shouldBreak = true;
-                break;
-              }        
-              if( shouldBreak ){
-                  break;
-              }
-            }
-          } else {
-            // // good
-            for( let stepTowards = 1; stepTowards < lightRadius-3; stepTowards++ ){   //Math.abs(rise)
-            //for( let stepTowards = 1; stepTowards < Math.sign( run ); stepTowards++ ){   //Math.abs(rise)
-              shouldBreak = false; 
-              // yPos = y + Math.round( stepTowards * (slope) ); 
-              // xPos = x + (stepTowards * Math.sign( run ));
-              
-              ({ x: yPos, y: xPos } = getPointOnCircleAroundCenterAtRadius( y, x, stepTowards, radiusModifier, radiusOffset ));
-              //xPos++;
-              //yPos--;
-
-              if( isInBounds( xPos, yPos ) ){
-                if( newRoom[ yPos ][ xPos ] !== wallChar ){
-                  newRoom[ yPos ][ xPos ] = "O";//lightChar;
-                } else {
-                  const currChar = newRoom[ yPos ][ xPos ];
-                  const thing = [wallChar, lightChar].includes( newRoom[ yPos ][ xPos ] );
-                  shouldBreak = true;
-                  break;
-                }            
-              } else {
-                shouldBreak = true;
-                break;
-              }        
-              if( shouldBreak ){
-                  break;
-              }
-            }
-          }
+    
+    // Illuminate the player's position
+    newRoom[y][x] = playerChar;
+    
+    // For small radii, check all tiles within the radius and cast rays to each
+    // This ensures no gaps in coverage
+    const radiusSquared = lightRadius * lightRadius;
+    
+    // Check all tiles within the radius
+    for(let checkY = y - lightRadius; checkY <= y + lightRadius; checkY++) {
+      for(let checkX = x - lightRadius; checkX <= x + lightRadius; checkX++) {
+        // Skip if out of bounds
+        if(!isInBounds(checkX, checkY)) {
+          continue;
+        }
+        
+        // Calculate distance squared (avoiding square root for performance)
+        const dx = checkX - x;
+        const dy = checkY - y;
+        const distSquared = dx * dx + dy * dy;
+        
+        // Only check tiles within the radius
+        if(distSquared <= radiusSquared) {
+          // Cast a ray to this tile
+          castRay(x, y, checkX, checkY, newRoom);
         }
       }
     }
     
-    // console.log( 
-    //   edgePoints.reduce( (acc,item)=>{return acc+`${item.x},${item.y}\n`},'')
-    // );
     return newRoom;
   };
     

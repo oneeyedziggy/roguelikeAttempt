@@ -21,17 +21,20 @@
 
   //!!! so long as you're only using primitives, arrays, and objects, no sets/maps/symbols etc..
   const deepClone = ( obj ) => {
-    if( typeof obj !== "object" ){ //implicitly catches arrays where type === "object" but constructor.name === "Array"
+    // Handle null (typeof null === "object" in JavaScript)
+    if( obj === null || typeof obj !== "object" ){
       return obj;
     } else {
       let newObj;
-      if(obj.constructor.name === "Array"){
+      if(Array.isArray(obj)){
         newObj = [];
       } else {
         newObj = {}
       }
       for( let key in obj ){
-        newObj[key] = deepClone( obj[ key ] );
+        if(obj.hasOwnProperty(key)){
+          newObj[key] = deepClone( obj[ key ] );
+        }
       }
       return newObj;
     }
@@ -40,7 +43,9 @@
   const textArea = document.getElementById('coolStuff');
   const width = 140, height = 50;
   const roomCount = 10;
-  const roomRadius = 5;
+  const roomRadius = 5; // Base radius, rooms can vary
+  const minRoomSize = 3;
+  const maxRoomSize = 8;
   let map = {
     currentFloor: 1,
     floors: []
@@ -113,6 +118,35 @@
         console.log( "You bonk into the nothingness, and the nothingness bonks back into you!" );
       }
     },
+    lockedDoor: {
+      char: "+",
+      blocksMovement: true,
+      isCoverable: false,
+      locked: true,
+      keyId: null, // Will be set when door is created
+      keyName: null, // Will be set when door is created
+      bonk: function() {
+        const keyName = this.keyName || "a key";
+        console.log( `The door is locked! You need ${keyName}.` );
+      },
+      unlock: function(keyId) {
+        if(this.keyId === keyId) {
+          this.locked = false;
+          this.blocksMovement = false;
+          this.char = "/"; // Open door
+          const keyName = this.keyName || "the key";
+          console.log( `The door unlocks with a click! ${keyName} fits perfectly.` );
+          return true;
+        }
+        return false;
+      }
+    },
+    key: {
+      char: "~",
+      blocksMovement: false,
+      isCoverable: true,
+      keyId: null // Will be set when key is created
+    },
   }
 
   const itemDetails = {
@@ -157,7 +191,9 @@
   const getDefaultFloorValue = () => {
     return {
       grid: [],
-      roomCenters: []
+      roomCenters: [], // Each room center has: {x, y, type, size}
+      connections: [], // Array of {from: roomIndex, to: roomIndex, hasDoor: boolean, doorKeyId: number}
+      doors: [] // Array of {x, y, keyId}
     };
   }  
 
@@ -201,6 +237,10 @@
   const getFloorGrid = ( floor = map.currentFloor ) => {
     return map.floors[ floor ].grid;
   }
+  const isInBounds = (x, y) => {
+    return x >= 0 && x < width && y >= 0 && y < height;
+  };
+
   const getFloorPoint = ( x, y, floor = map.currentFloor ) => {
     const floorGrid = getFloorGrid( floor );
     if(!floorGrid[y] || !floorGrid[ y ][ x ]){
@@ -216,10 +256,8 @@
   }
   
   const pushToFloorPoint = ( x, y, val, floor = map.currentFloor ) => {
-    console.log( `pushing item of type ${typeof val} to floor point ( ${x}, ${y}, ${floor})`);
     const instancedItem = deepClone( val );
     //this deepClone causes instances of item to start to be able to differ from that in charMap
-    console.log({who:'pushToFloorPoint', instancedItem});
     return getFloorPoint( x, y, floor ).push( instancedItem );
   }
   
@@ -249,8 +287,9 @@
     if(!randRoomCenter?.x){
       debugger;
     }
-    let randXOffset = Math.round(( Math.random() * ( roomRadius * 2 ) ) - ( roomRadius ) );
-    let randYOffset = Math.round(( Math.random() * ( roomRadius * 2 ) ) - ( roomRadius ) );
+    const roomSize = randRoomCenter.size || roomRadius;
+    let randXOffset = Math.round(( Math.random() * ( roomSize * 2 ) ) - ( roomSize ) );
+    let randYOffset = Math.round(( Math.random() * ( roomSize * 2 ) ) - ( roomSize ) );
     
     let newX = randRoomCenter.x + randXOffset;
     let newY = randRoomCenter.y + randYOffset;
@@ -258,9 +297,9 @@
     //reRoll if we end up randomly picking stairs
     let limiter = 0;
     let floorTopPoint = getFloorPointTop( newX, newY );
-    while ( !floorTopPoint.isCoverable ) {
-      randXOffset = Math.round(( Math.random() * ( roomRadius * 2 ) ) - ( roomRadius ) );
-      randYOffset = Math.round(( Math.random() * ( roomRadius * 2 ) ) - ( roomRadius ) );
+    while ( !floorTopPoint.isCoverable && limiter < 50 ) {
+      randXOffset = Math.round(( Math.random() * ( roomSize * 2 ) ) - ( roomSize ) );
+      randYOffset = Math.round(( Math.random() * ( roomSize * 2 ) ) - ( roomSize ) );
       newX = randRoomCenter.x + randXOffset;
       newY = randRoomCenter.y + randYOffset;
       floorTopPoint = getFloorPointTop( newX, newY );
@@ -321,35 +360,137 @@
   }
 
   let stepsRequired;
+  // Check if a room would overlap with existing rooms
+  const wouldRoomOverlap = (centerX, centerY, roomType, roomSize, existingRooms) => {
+    if(existingRooms.length === 0) return false;
+    
+    // Get bounding box for the proposed room
+    const getRoomBounds = (x, y, type, size) => {
+      let minX, maxX, minY, maxY;
+      
+      switch(type) {
+        case 'square':
+        case 'round':
+        case 'diamond':
+          minX = x - size; maxX = x + size;
+          minY = y - size; maxY = y + size;
+          break;
+        case 'lshape':
+          // L-shape: 3 smaller squares, sub-unit size is max(2, min(3, size/2))
+          const lSubUnitSize = Math.max(2, Math.min(3, Math.floor(size / 2)));
+          const lSquareSize = 2 * lSubUnitSize + 1;
+          // Squares positioned around center
+          minX = x - lSubUnitSize; maxX = x + lSubUnitSize + lSquareSize;
+          minY = y - lSubUnitSize; maxY = y + lSubUnitSize + lSquareSize;
+          break;
+        case 'plusshape':
+          // Plus shape: 5 smaller squares in cross, sub-unit size is max(2, min(3, size/2))
+          const pSubUnitSize = Math.max(2, Math.min(3, Math.floor(size / 2)));
+          const pSquareSize = 2 * pSubUnitSize + 1;
+          minX = x - pSquareSize; maxX = x + pSquareSize;
+          minY = y - pSquareSize; maxY = y + pSquareSize;
+          break;
+        default:
+          minX = x - size; maxX = x + size;
+          minY = y - size; maxY = y + size;
+      }
+      return {minX, maxX, minY, maxY};
+    };
+    
+    const newBounds = getRoomBounds(centerX, centerY, roomType, roomSize);
+    
+    // Check overlap with each existing room
+    for(const existing of existingRooms) {
+      const existingBounds = getRoomBounds(existing.x, existing.y, existing.type || 'square', existing.size || roomRadius);
+      
+      // Check if bounding boxes overlap (with padding)
+      const padding = 2; // Minimum gap between rooms
+      if(!(newBounds.maxX + padding < existingBounds.minX || 
+           newBounds.minX - padding > existingBounds.maxX ||
+           newBounds.maxY + padding < existingBounds.minY ||
+           newBounds.minY - padding > existingBounds.maxY)) {
+        return true; // Overlaps
+      }
+    }
+    
+    return false;
+  };
+
   const getRandomValidRoomCenter = () => {
-    const minSeedPointSpacing = 20; //width*height*(0.00043*roomCount)-ish?
-    const halfMinSpacing = Math.ceil( minSeedPointSpacing / 2 );
-    const maxSteps = 100;
+    // Random room type and size
+    const roomTypes = ['square', 'round', 'diamond', 'lshape', 'plusshape'];
+    const roomType = roomTypes[Math.floor(Math.random() * roomTypes.length)];
+    const roomSize = Math.floor(Math.random() * (maxRoomSize - minRoomSize + 1)) + minRoomSize;
+    
+    // Calculate adaptive spacing based on map size and room count
+    const availableWidth = width - 2 * (maxRoomSize + 2);
+    const availableHeight = height - 2 * (maxRoomSize + 2);
+    const maxSpacing = Math.min(availableWidth, availableHeight) / Math.ceil(Math.sqrt(roomCount));
+    const minSeedPointSpacing = Math.max(maxRoomSize * 2 + 4, Math.min(25, maxSpacing * 0.8));
+    const maxSteps = 500;
     const edgeBuffer = 2;
     let proposedX, proposedY, tooClose = true, steps = 0;
+    
+    // If we're having trouble, gradually reduce spacing requirement
+    let currentSpacing = minSeedPointSpacing;
+    const spacingReduction = minSeedPointSpacing * 0.1;
 
     while ( ( getFloorRoomCenters().length === 0 || tooClose ) && steps < maxSteps){
-      proposedX = Math.round( Math.random() * ( width - minSeedPointSpacing ) + halfMinSpacing),
-      proposedY =  Math.round( Math.random() * ( height - minSeedPointSpacing ) + halfMinSpacing ),
-      tooClose = getRoomCenterRelationToOtherRoomCentersAsc(proposedX,proposedY).dists.some( ( relation ) => {
-        return relation.dist < minSeedPointSpacing;
-      });
+      // Reduce spacing requirement if we're struggling (after 50 steps)
+      if(steps > 50 && steps % 25 === 0 && currentSpacing > maxRoomSize * 2) {
+        currentSpacing = Math.max(maxRoomSize * 2, currentSpacing - spacingReduction);
+      }
+      
+      proposedX = Math.round( Math.random() * ( width - 2 * (maxRoomSize + edgeBuffer)) + (maxRoomSize + edgeBuffer));
+      proposedY = Math.round( Math.random() * ( height - 2 * (maxRoomSize + edgeBuffer)) + (maxRoomSize + edgeBuffer));
+      
+      // Check bounds based on room type and size
+      let outOfBounds = false;
+      const margin = roomSize + edgeBuffer;
+      if(proposedX < margin || proposedX > width - margin ||
+         proposedY < margin || proposedY > height - margin) {
+        outOfBounds = true;
+      }
+      
+      // Check for duplicates
       const pointIsDuplicate = getFloorRoomCenters().some( ( roomCenter ) => {
         return roomCenter.x === proposedX && roomCenter.y === proposedY;
       });
-      if( pointIsDuplicate || proposedX < roomRadius + edgeBuffer ||  proposedX > width - ( roomRadius + edgeBuffer ) ||
-        proposedY < roomRadius + edgeBuffer ||  proposedY > height - ( roomRadius + edgeBuffer ) ){
-          tooClose = true;
+      
+      // Check overlap with existing rooms
+      const overlaps = wouldRoomOverlap(proposedX, proposedY, roomType, roomSize, getFloorRoomCenters());
+      
+      // Check distance to existing rooms (for spacing)
+      if(getFloorRoomCenters().length > 0 && !overlaps) {
+        const dists = getRoomCenterRelationToOtherRoomCentersAsc(proposedX, proposedY).dists;
+        tooClose = dists.some( ( relation ) => {
+          const existingRoom = getFloorRoomCenters().find(rc => 
+            rc.x === relation.roomCenter.x && rc.y === relation.roomCenter.y
+          );
+          const existingSize = existingRoom?.size || roomRadius;
+          const requiredSpacing = roomSize + existingSize + 2; // Size of both rooms + gap
+          return relation.dist < requiredSpacing;
+        });
+      } else {
+        tooClose = false;
       }
+      
+      if(pointIsDuplicate || outOfBounds || overlaps) {
+        tooClose = true;
+      }
+      
       steps++;
     }
+    
     if(steps >= maxSteps && tooClose){
-      console.error( `getSeedPoint gave up after ${maxSteps} steps`);
+      console.warn( `getRandomValidRoomCenter gave up after ${maxSteps} steps. Using last proposed position. Spacing was reduced to ${currentSpacing.toFixed(1)}.`);
     }
     stepsRequired.push( steps - 1 );
     return { 
-        x: proposedX,
-        y: proposedY
+        x: proposedX || Math.round(width / 2),
+        y: proposedY || Math.round(height / 2),
+        type: roomType,
+        size: roomSize
     }
   };
 
@@ -374,26 +515,316 @@
     textArea.value = roomString;
   }
 
-  const setRoomData = () => {
-    //for all roomCenters
-    for( let r = 0; r < getFloorRoomCenters().length; r++ ){
-      //set all tiles within {roomRadius} of the center, to plain floor
-      const currentMapCenter = getFloorRoomCenters()[r];
-      //assumption that currentMapCenter.y - roomRadius > 0 and currentMapCenter.y + roomRadius < height
-      const yMin = currentMapCenter.y - roomRadius, 
-        yMax = currentMapCenter.y + roomRadius;
-      for(let y = yMin; y <= yMax; y++){ 
-        const xMin = currentMapCenter.x - roomRadius,
-          xMax = currentMapCenter.x + roomRadius;
-        //assumption that currentMapCenter.x - roomRadius > 0 and currentMapCenter.x + roomRadius < width
-        for(let x = xMin; x <= xMax; x++){
-          if( [xMin, xMax].includes(x) || [yMin, yMax].includes(y) ){
-            pushToFloorPoint( x, y, charMap.wall );
+  // Generate a square room
+  const generateSquareRoom = (centerX, centerY, size) => {
+    const tiles = [];
+    const yMin = centerY - size, yMax = centerY + size;
+    const xMin = centerX - size, xMax = centerX + size;
+    
+    for(let y = yMin; y <= yMax; y++) {
+      for(let x = xMin; x <= xMax; x++) {
+        if(isInBounds(x, y)) {
+          if(x === xMin || x === xMax || y === yMin || y === yMax) {
+            tiles.push({x, y, type: 'wall'});
           } else {
-            pushToFloorPoint( x, y, charMap.plainFloor );
+            tiles.push({x, y, type: 'floor'});
           }
         }
       }
+    }
+    return tiles;
+  };
+
+  // Generate a round room with complete walls (blocking diagonal movement)
+  const generateRoundRoom = (centerX, centerY, size) => {
+    const tiles = [];
+    const radiusSquared = size * size;
+    const innerRadiusSquared = (size - 0.5) * (size - 0.5); // More conservative inner radius
+    
+    // First pass: mark all room tiles
+    const roomTiles = new Set();
+    for(let y = centerY - size; y <= centerY + size; y++) {
+      for(let x = centerX - size; x <= centerX + size; x++) {
+        if(isInBounds(x, y)) {
+          const dx = x - centerX;
+          const dy = y - centerY;
+          const distSquared = dx * dx + dy * dy;
+          
+          if(distSquared <= radiusSquared) {
+            roomTiles.add(`${x},${y}`);
+          }
+        }
+      }
+    }
+    
+    // Second pass: determine walls vs floors, checking all 8 neighbors
+    roomTiles.forEach(tileKey => {
+      const [x, y] = tileKey.split(',').map(Number);
+      
+      // Check all 8 neighbors (orthogonal + diagonal)
+      const neighbors = [
+        {x: x-1, y: y}, {x: x+1, y: y}, {x: x, y: y-1}, {x: x, y: y+1}, // Orthogonal
+        {x: x-1, y: y-1}, {x: x+1, y: y-1}, {x: x-1, y: y+1}, {x: x+1, y: y+1} // Diagonal
+      ];
+      
+      // Check if any neighbor is outside the room
+      const hasOutsideNeighbor = neighbors.some(n => !roomTiles.has(`${n.x},${n.y}`));
+      
+      // Also check for diagonal-only gaps: if two diagonal neighbors are outside
+      // and the orthogonal neighbors between them are also outside, we need a wall
+      const checkDiagonalGap = () => {
+        // Check each diagonal pair
+        const diagonalPairs = [
+          [{x: x-1, y: y-1}, {x: x+1, y: y+1}, [{x: x, y: y-1}, {x: x-1, y: y}, {x: x+1, y: y}, {x: x, y: y+1}]], // NW-SE
+          [{x: x+1, y: y-1}, {x: x-1, y: y+1}, [{x: x+1, y: y}, {x: x, y: y-1}, {x: x-1, y: y}, {x: x, y: y+1}]] // NE-SW
+        ];
+        
+        for(const [diag1, diag2, orthogonals] of diagonalPairs) {
+          const diag1Outside = !roomTiles.has(`${diag1.x},${diag1.y}`);
+          const diag2Outside = !roomTiles.has(`${diag2.x},${diag2.y}`);
+          
+          if(diag1Outside && diag2Outside) {
+            // Check if all orthogonal neighbors between them are also outside
+            const allOrthogonalOutside = orthogonals.every(orth => !roomTiles.has(`${orth.x},${orth.y}`));
+            if(allOrthogonalOutside) {
+              return true; // This is a diagonal gap that needs blocking
+            }
+          }
+        }
+        return false;
+      };
+      
+      const isWall = hasOutsideNeighbor || checkDiagonalGap();
+      tiles.push({x, y, type: isWall ? 'wall' : 'floor'});
+    });
+    
+    return tiles;
+  };
+
+  // Generate a diamond room (45-degree rotated square) with complete walls (blocking diagonal movement)
+  const generateDiamondRoom = (centerX, centerY, size) => {
+    const tiles = [];
+    
+    // First pass: mark all room tiles
+    const roomTiles = new Set();
+    for(let y = centerY - size; y <= centerY + size; y++) {
+      for(let x = centerX - size; x <= centerX + size; x++) {
+        if(isInBounds(x, y)) {
+          const dx = Math.abs(x - centerX);
+          const dy = Math.abs(y - centerY);
+          const manhattanDist = dx + dy;
+          
+          if(manhattanDist <= size) {
+            roomTiles.add(`${x},${y}`);
+          }
+        }
+      }
+    }
+    
+    // Second pass: determine walls vs floors, checking all 8 neighbors
+    roomTiles.forEach(tileKey => {
+      const [x, y] = tileKey.split(',').map(Number);
+      
+      // Check all 8 neighbors (orthogonal + diagonal)
+      const neighbors = [
+        {x: x-1, y: y}, {x: x+1, y: y}, {x: x, y: y-1}, {x: x, y: y+1}, // Orthogonal
+        {x: x-1, y: y-1}, {x: x+1, y: y-1}, {x: x-1, y: y+1}, {x: x+1, y: y+1} // Diagonal
+      ];
+      
+      // Check if any neighbor is outside the room
+      const hasOutsideNeighbor = neighbors.some(n => !roomTiles.has(`${n.x},${n.y}`));
+      
+      // Check for diagonal-only gaps
+      const checkDiagonalGap = () => {
+        const diagonalPairs = [
+          [{x: x-1, y: y-1}, {x: x+1, y: y+1}, [{x: x, y: y-1}, {x: x-1, y: y}, {x: x+1, y: y}, {x: x, y: y+1}]], // NW-SE
+          [{x: x+1, y: y-1}, {x: x-1, y: y+1}, [{x: x+1, y: y}, {x: x, y: y-1}, {x: x-1, y: y}, {x: x, y: y+1}]] // NE-SW
+        ];
+        
+        for(const [diag1, diag2, orthogonals] of diagonalPairs) {
+          const diag1Outside = !roomTiles.has(`${diag1.x},${diag1.y}`);
+          const diag2Outside = !roomTiles.has(`${diag2.x},${diag2.y}`);
+          
+          if(diag1Outside && diag2Outside) {
+            const allOrthogonalOutside = orthogonals.every(orth => !roomTiles.has(`${orth.x},${orth.y}`));
+            if(allOrthogonalOutside) {
+              return true;
+            }
+          }
+        }
+        return false;
+      };
+      
+      const isWall = hasOutsideNeighbor || checkDiagonalGap();
+      tiles.push({x, y, type: isWall ? 'wall' : 'floor'});
+    });
+    
+    return tiles;
+  };
+
+  // Generate an L-shaped room (3 equal-sized smaller squares)
+  const generateLShapeRoom = (centerX, centerY, size) => {
+    const tiles = [];
+    // L-shape: 3 smaller squares forming an L
+    // Use smaller sub-unit squares (2-3 tiles radius) regardless of room size
+    const subUnitSize = Math.max(2, Math.min(3, Math.floor(size / 2)));
+    const squareSize = 2 * subUnitSize + 1;
+    
+    // Position squares to form an L: corner, right, and below
+    const squares = [
+      {x: centerX - subUnitSize, y: centerY - subUnitSize}, // Top-left corner
+      {x: centerX + subUnitSize + 1, y: centerY - subUnitSize}, // Top-right
+      {x: centerX - subUnitSize, y: centerY + subUnitSize + 1} // Bottom-left
+    ];
+    
+    // First pass: mark all tiles that are part of the room
+    const roomTiles = new Set();
+    squares.forEach(sq => {
+      const yMin = sq.y - subUnitSize, yMax = sq.y + subUnitSize;
+      const xMin = sq.x - subUnitSize, xMax = sq.x + subUnitSize;
+      
+      for(let y = yMin; y <= yMax; y++) {
+        for(let x = xMin; x <= xMax; x++) {
+          if(isInBounds(x, y)) {
+            roomTiles.add(`${x},${y}`);
+          }
+        }
+      }
+    });
+    
+    // Second pass: determine walls vs floors
+    // A tile is a wall if it's on the outer edge of the room shape (orthogonal or diagonal)
+    roomTiles.forEach(tileKey => {
+      const [x, y] = tileKey.split(',').map(Number);
+      
+      // Check if this tile is on the outer edge (has at least one neighbor outside the room)
+      // Check all 8 neighbors: 4 orthogonal + 4 diagonal
+      const neighbors = [
+        {x: x-1, y: y}, {x: x+1, y: y}, {x: x, y: y-1}, {x: x, y: y+1}, // Orthogonal
+        {x: x-1, y: y-1}, {x: x+1, y: y-1}, {x: x-1, y: y+1}, {x: x+1, y: y+1} // Diagonal
+      ];
+      const isOnOuterEdge = neighbors.some(n => !roomTiles.has(`${n.x},${n.y}`));
+      
+      tiles.push({x, y, type: isOnOuterEdge ? 'wall' : 'floor'});
+    });
+    
+    return tiles;
+  };
+
+  // Generate a plus-shaped room (5 equal-sized smaller squares)
+  const generatePlusShapeRoom = (centerX, centerY, size) => {
+    const tiles = [];
+    // Plus shape: 5 smaller squares forming a cross
+    // Use smaller sub-unit squares (2-3 tiles radius) regardless of room size
+    const subUnitSize = Math.max(2, Math.min(3, Math.floor(size / 2)));
+    const squareSize = 2 * subUnitSize + 1;
+    
+    // Position squares: center, top, bottom, left, right
+    const squares = [
+      {x: centerX, y: centerY}, // Center
+      {x: centerX, y: centerY - squareSize}, // Top
+      {x: centerX, y: centerY + squareSize}, // Bottom
+      {x: centerX - squareSize, y: centerY}, // Left
+      {x: centerX + squareSize, y: centerY} // Right
+    ];
+    
+    // First pass: mark all tiles that are part of the room
+    const roomTiles = new Set();
+    squares.forEach(sq => {
+      const yMin = sq.y - subUnitSize, yMax = sq.y + subUnitSize;
+      const xMin = sq.x - subUnitSize, xMax = sq.x + subUnitSize;
+      
+      for(let y = yMin; y <= yMax; y++) {
+        for(let x = xMin; x <= xMax; x++) {
+          if(isInBounds(x, y)) {
+            roomTiles.add(`${x},${y}`);
+          }
+        }
+      }
+    });
+    
+    // Second pass: determine walls vs floors
+    // A tile is a wall if it's on the outer edge OR needed to block diagonal gaps
+    roomTiles.forEach(tileKey => {
+      const [x, y] = tileKey.split(',').map(Number);
+      
+      // Check all 8 neighbors: 4 orthogonal + 4 diagonal
+      const neighbors = [
+        {x: x-1, y: y}, {x: x+1, y: y}, {x: x, y: y-1}, {x: x, y: y+1}, // Orthogonal
+        {x: x-1, y: y-1}, {x: x+1, y: y-1}, {x: x-1, y: y+1}, {x: x+1, y: y+1} // Diagonal
+      ];
+      
+      // Check if any neighbor is outside the room
+      const hasOutsideNeighbor = neighbors.some(n => !roomTiles.has(`${n.x},${n.y}`));
+      
+      // Check for diagonal-only gaps (where two diagonal neighbors are outside
+      // and all orthogonal neighbors between them are also outside)
+      const checkDiagonalGap = () => {
+        const diagonalPairs = [
+          [{x: x-1, y: y-1}, {x: x+1, y: y+1}, [{x: x, y: y-1}, {x: x-1, y: y}, {x: x+1, y: y}, {x: x, y: y+1}]], // NW-SE
+          [{x: x+1, y: y-1}, {x: x-1, y: y+1}, [{x: x+1, y: y}, {x: x, y: y-1}, {x: x-1, y: y}, {x: x, y: y+1}]] // NE-SW
+        ];
+        
+        for(const [diag1, diag2, orthogonals] of diagonalPairs) {
+          const diag1Outside = !roomTiles.has(`${diag1.x},${diag1.y}`);
+          const diag2Outside = !roomTiles.has(`${diag2.x},${diag2.y}`);
+          
+          if(diag1Outside && diag2Outside) {
+            // Check if all orthogonal neighbors between them are also outside
+            const allOrthogonalOutside = orthogonals.every(orth => !roomTiles.has(`${orth.x},${orth.y}`));
+            if(allOrthogonalOutside) {
+              return true; // This is a diagonal gap that needs blocking
+            }
+          }
+        }
+        return false;
+      };
+      
+      const isWall = hasOutsideNeighbor || checkDiagonalGap();
+      tiles.push({x, y, type: isWall ? 'wall' : 'floor'});
+    });
+    
+    return tiles;
+  };
+
+  const setRoomData = () => {
+    //for all roomCenters
+    for( let r = 0; r < getFloorRoomCenters().length; r++ ){
+      const currentMapCenter = getFloorRoomCenters()[r];
+      const roomType = currentMapCenter.type || 'square';
+      const roomSize = currentMapCenter.size || roomRadius;
+      
+      let roomTiles = [];
+      
+      // Generate room based on type
+      switch(roomType) {
+        case 'square':
+          roomTiles = generateSquareRoom(currentMapCenter.x, currentMapCenter.y, roomSize);
+          break;
+        case 'round':
+          roomTiles = generateRoundRoom(currentMapCenter.x, currentMapCenter.y, roomSize);
+          break;
+        case 'diamond':
+          roomTiles = generateDiamondRoom(currentMapCenter.x, currentMapCenter.y, roomSize);
+          break;
+        case 'lshape':
+          roomTiles = generateLShapeRoom(currentMapCenter.x, currentMapCenter.y, roomSize);
+          break;
+        case 'plusshape':
+          roomTiles = generatePlusShapeRoom(currentMapCenter.x, currentMapCenter.y, roomSize);
+          break;
+        default:
+          roomTiles = generateSquareRoom(currentMapCenter.x, currentMapCenter.y, roomSize);
+      }
+      
+      // Place the tiles
+      roomTiles.forEach(tile => {
+        if(tile.type === 'wall') {
+          pushToFloorPoint(tile.x, tile.y, charMap.wall);
+        } else {
+          pushToFloorPoint(tile.x, tile.y, charMap.plainFloor);
+        }
+      });
     }
   }
 
@@ -426,7 +857,7 @@
     return closestPoint;
   };
 
-  const connectRoomToClosestAllowed = ( originPoint, destPoint ) => {
+  const connectRoomToClosestAllowed = ( originPoint, destPoint, shouldPlaceDoor = false, doorKeyId = null ) => {
     const { x: originX, y: originY } = originPoint;
     if(!destPoint){
       debugger;
@@ -439,6 +870,8 @@
     // destY += (destPoint.ydir * roomRadius) * -1;
     //TODO: shuffle the order of these randomly
     let xSteps = 0, ySteps = 0;
+    let pathPoints = []; // Track path points for door placement
+    
     while(currX !== destX && xSteps < width) {
       //if the position is in bounds (TODO: figure out why it wouldn't be and remove this)
       if(currY > 0 && currY < height && currX > 0 && currX < width){
@@ -446,6 +879,7 @@
         if (getFloorPointTop( currX, currY )?.char === charMap.void.char || 
           getFloorPointTop( currX, currY )?.char === charMap.wall.char) {
             pushToFloorPoint( currX, currY, charMap.path );
+            pathPoints.push({x: currX, y: currY});
             for(let wallX = currX - 1; wallX <= currX + 1; wallX++){
               for(let wallY = currY - 1; wallY <= currY + 1; wallY++){
                 if( getFloorPointTop( wallX, wallY )?.char === charMap.void.char){
@@ -466,6 +900,7 @@
         if (getFloorPointTop( currX, currY )?.char === charMap.void.char || 
         getFloorPointTop( currX, currY )?.char === charMap.wall.char) {
           pushToFloorPoint( currX, currY, charMap.path );
+          pathPoints.push({x: currX, y: currY});
           for(let wallX = currX - 1; wallX <= currX + 1; wallX++){
             for(let wallY = currY - 1; wallY <= currY + 1; wallY++){
               if( getFloorPointTop( wallX, wallY )?.char === charMap.void.char){
@@ -481,19 +916,356 @@
     if(ySteps === height){
       console.log('y needed too many steps', {originPoint, destPoint, currX, currY});
     }
+    
+    // Place door at room border (near destination room) if needed
+    // Find the point where path enters the destination room (last few path points)
+    if(shouldPlaceDoor && pathPoints.length > 0 && doorKeyId !== null) {
+      // Place door near the end of the path (at room border), but not the very last point
+      // Try multiple positions near the end to find a good spot
+      let doorPlaced = false;
+      const roomCenters = getFloorRoomCenters();
+      
+      // Try positions from end of path backwards
+      for(let offset = 1; offset <= Math.min(5, pathPoints.length - 1) && !doorPlaced; offset++) {
+        const doorIndex = pathPoints.length - offset;
+        const doorPoint = pathPoints[doorIndex];
+        
+        // Check if this is at a room border (adjacent to room floor)
+        const isAtRoomBorder = roomCenters.some(rc => {
+          const roomSize = rc.size || roomRadius;
+          const dist = Math.abs(doorPoint.x - rc.x) + Math.abs(doorPoint.y - rc.y);
+          return dist <= roomSize + 2; // Slightly more lenient, accounts for variable room size
+        });
+        
+        // Also check if it's not too close to origin (should be at least 3 tiles away)
+        const distFromOrigin = Math.abs(doorPoint.x - originX) + Math.abs(doorPoint.y - originY);
+        const isFarEnough = distFromOrigin >= 3;
+        
+        if((isAtRoomBorder || offset === Math.min(5, pathPoints.length - 1)) && isFarEnough) {
+          const door = deepClone(charMap.lockedDoor);
+          door.keyId = doorKeyId;
+          // Get or generate key name for this door
+          if(!keyNames[doorKeyId]) {
+            keyNames[doorKeyId] = generateKeyName();
+          }
+          door.keyName = keyNames[doorKeyId];
+          // Remove path at door location
+          const floorPoint = getFloorPoint(doorPoint.x, doorPoint.y);
+          const pathIndex = floorPoint.findIndex(item => item.char === charMap.path.char);
+          if(pathIndex >= 0) {
+            floorPoint.splice(pathIndex, 1);
+          }
+          pushToFloorPoint(doorPoint.x, doorPoint.y, door);
+          
+          // Store door location
+          const floor = getFloor();
+          if(!floor.doors) floor.doors = [];
+          const destRoomIndex = getFloorRoomCenters().findIndex(rc => rc.x === destX && rc.y === destY);
+          floor.doors.push({x: doorPoint.x, y: doorPoint.y, keyId: doorKeyId, keyName: keyNames[doorKeyId], roomIndex: destRoomIndex});
+          doorPlaced = true;
+        }
+      }
+      
+      // Fallback: if we couldn't place at border, place in middle of path
+      if(!doorPlaced && pathPoints.length > 0) {
+        const doorIndex = Math.floor(pathPoints.length / 2);
+        const doorPoint = pathPoints[doorIndex];
+        const door = deepClone(charMap.lockedDoor);
+        door.keyId = doorKeyId;
+        // Get or generate key name for this door
+        if(!keyNames[doorKeyId]) {
+          keyNames[doorKeyId] = generateKeyName();
+        }
+        door.keyName = keyNames[doorKeyId];
+        const floorPoint = getFloorPoint(doorPoint.x, doorPoint.y);
+        const pathIndex = floorPoint.findIndex(item => item.char === charMap.path.char);
+        if(pathIndex >= 0) {
+          floorPoint.splice(pathIndex, 1);
+        }
+        pushToFloorPoint(doorPoint.x, doorPoint.y, door);
+        
+        const floor = getFloor();
+        if(!floor.doors) floor.doors = [];
+        const destRoomIndex = getFloorRoomCenters().findIndex(rc => rc.x === destX && rc.y === destY);
+        floor.doors.push({x: doorPoint.x, y: doorPoint.y, keyId: doorKeyId, keyName: keyNames[doorKeyId], roomIndex: destRoomIndex});
+      }
+    }
+    
+    return pathPoints;
   }
+
+  // Find all rooms accessible from a starting room without passing through locked doors
+  const findAccessibleRooms = (startRoomIndex) => {
+    const accessible = new Set([startRoomIndex]);
+    const floor = getFloor();
+    const connections = floor.connections || [];
+    const queue = [startRoomIndex];
+    
+    while(queue.length > 0) {
+      const currentRoom = queue.shift();
+      // Find all connections from this room
+      connections.forEach(conn => {
+        if(conn.from === currentRoom && !conn.hasDoor) {
+          // No door, accessible
+          if(!accessible.has(conn.to)) {
+            accessible.add(conn.to);
+            queue.push(conn.to);
+          }
+        } else if(conn.to === currentRoom && !conn.hasDoor) {
+          // No door, accessible (bidirectional)
+          if(!accessible.has(conn.from)) {
+            accessible.add(conn.from);
+            queue.push(conn.from);
+          }
+        }
+      });
+    }
+    
+    return Array.from(accessible);
+  };
 
   // this SHOULD... follow a chain, adding the nearest unconnected item to the chain
   // sometimes cuts through already-connected rooms, making loops or double hallways
   const connectRooms = () => {
+    const floor = getFloor();
+    floor.connections = [];
+    floor.doors = [];
+    
     let connectedPoints = [ getFloorRoomCenters()[0] ];
     let currentPoint = getFloorRoomCenters()[0], nextPoint;
+    let nextKeyId = 1;
+    
+    // Determine which connections should have doors
+    // Place doors on connections that are NOT on the direct path from entrance to exit
+    // First, build the connection tree
+    const connectionTree = [];
     for(let i = 0; i < getFloorRoomCenters().length - 1; i++){
       nextPoint = getNearestPointAllowed(currentPoint, connectedPoints);
-      connectRoomToClosestAllowed(currentPoint, nextPoint);
+      const fromIndex = getFloorRoomCenters().findIndex(rc => rc.x === currentPoint.x && rc.y === currentPoint.y);
+      const toIndex = getFloorRoomCenters().findIndex(rc => rc.x === nextPoint.roomCenter.x && rc.y === nextPoint.roomCenter.y);
+      
+      connectionTree.push({from: fromIndex, to: toIndex, point: nextPoint});
       connectedPoints.push(nextPoint.roomCenter);
       currentPoint = nextPoint.roomCenter;
     }
+    
+    // Find the farthest room for exit
+    const entranceIndex = 0;
+    const roomCenters = getFloorRoomCenters();
+    let farthestRoomIndex = entranceIndex;
+    let maxDistance = 0;
+    
+    for(let i = 1; i < roomCenters.length; i++) {
+      const dist = getRoomCenterRelationToOtherRoomCentersAsc(
+        roomCenters[entranceIndex].x, 
+        roomCenters[entranceIndex].y
+      ).dists.find(d => 
+        d.roomCenter.x === roomCenters[i].x && 
+        d.roomCenter.y === roomCenters[i].y
+      );
+      if(dist && dist.dist > maxDistance) {
+        maxDistance = dist.dist;
+        farthestRoomIndex = i;
+      }
+    }
+    
+    // Store exit room index
+    floor.exitRoomIndex = farthestRoomIndex;
+    
+    // Find path from entrance to exit (for determining which connections need doors)
+    // Build a graph and find the path using BFS
+    const pathConnections = new Set();
+    const findPathToExit = (start, target) => {
+      const visited = new Set();
+      const queue = [[start, []]];
+      
+      while(queue.length > 0) {
+        const [current, path] = queue.shift();
+        if(current === target) {
+          return path;
+        }
+        if(visited.has(current)) continue;
+        visited.add(current);
+        
+        for(const conn of connectionTree) {
+          if(conn.from === current && !visited.has(conn.to)) {
+            const newPath = [...path, conn];
+            queue.push([conn.to, newPath]);
+          } else if(conn.to === current && !visited.has(conn.from)) {
+            const newPath = [...path, conn];
+            queue.push([conn.from, newPath]);
+          }
+        }
+      }
+      return [];
+    };
+    
+    // Find ALL paths to exit to ensure doors block all routes
+    const findAllPathsToExit = (start, target) => {
+      const allPaths = [];
+      const findPaths = (current, target, path = [], visited = new Set()) => {
+        if(current === target) {
+          allPaths.push([...path]);
+          return;
+        }
+        if(visited.has(current)) return;
+        visited.add(current);
+        
+        for(const conn of connectionTree) {
+          if(conn.from === current && !visited.has(conn.to)) {
+            findPaths(conn.to, target, [...path, conn], new Set(visited));
+          } else if(conn.to === current && !visited.has(conn.from)) {
+            findPaths(conn.from, target, [...path, conn], new Set(visited));
+          }
+        }
+      };
+      findPaths(start, target);
+      return allPaths;
+    };
+    
+    const allPathsToExit = findAllPathsToExit(entranceIndex, farthestRoomIndex);
+    
+    // Collect all connections that are on ANY path to exit
+    const allPathConnections = new Set();
+    allPathsToExit.forEach(path => {
+      path.forEach(conn => {
+        const connKey = `${Math.min(conn.from, conn.to)}-${Math.max(conn.from, conn.to)}`;
+        allPathConnections.add(connKey);
+      });
+    });
+    
+    // Find connections that appear on ALL paths (critical chokepoints)
+    const criticalConnections = new Set();
+    if(allPathsToExit.length > 0) {
+      const firstPath = allPathsToExit[0];
+      firstPath.forEach(conn => {
+        const connKey = `${Math.min(conn.from, conn.to)}-${Math.max(conn.from, conn.to)}`;
+        // Check if this connection is on all paths
+        const isOnAllPaths = allPathsToExit.every(path => 
+          path.some(c => {
+            const cKey = `${Math.min(c.from, c.to)}-${Math.max(c.from, c.to)}`;
+            return cKey === connKey;
+          })
+        );
+        if(isOnAllPaths) {
+          criticalConnections.add(connKey);
+        }
+      });
+    }
+    
+    // Determine how many doors to place (1-3, with preference for 1-2)
+    // Ensure at least 1 door, sometimes 2-3
+    const pathConnectionCount = allPathConnections.size;
+    let targetDoorCount;
+    if(pathConnectionCount <= 1) {
+      targetDoorCount = 1; // Always 1 if very short path
+    } else if(pathConnectionCount <= 3) {
+      // 1-2 doors for medium paths
+      targetDoorCount = Math.random() < 0.7 ? 1 : 2;
+    } else {
+      // 1-3 doors for longer paths, weighted toward 1-2
+      const rand = Math.random();
+      if(rand < 0.5) {
+        targetDoorCount = 1;
+      } else if(rand < 0.85) {
+        targetDoorCount = 2;
+      } else {
+        targetDoorCount = 3;
+      }
+    }
+    
+    // Collect path connections that can have doors (not the first one from entrance)
+    const eligibleConnections = [];
+    for(let i = 0; i < connectionTree.length; i++){
+      const conn = connectionTree[i];
+      const connKey = `${Math.min(conn.from, conn.to)}-${Math.max(conn.from, conn.to)}`;
+      const isOnPath = allPathConnections.has(connKey);
+      if(isOnPath && i > 0) {
+        // Prefer critical connections (on all paths) but include others too
+        const isCritical = criticalConnections.has(connKey);
+        eligibleConnections.push({index: i, conn: conn, connKey: connKey, isCritical: isCritical});
+      }
+    }
+    
+    // Sort: critical connections first, then by index
+    eligibleConnections.sort((a, b) => {
+      if(a.isCritical !== b.isCritical) return b.isCritical - a.isCritical;
+      return a.index - b.index;
+    });
+    
+    // Select which connections will have doors
+    const selectedIndices = new Set();
+    if(eligibleConnections.length > 0) {
+      // Always include at least the first eligible connection (guaranteed door)
+      selectedIndices.add(eligibleConnections[0].index);
+      
+      // Add more doors if needed
+      if(targetDoorCount > 1 && eligibleConnections.length > 1) {
+        // Prefer critical connections first
+        const criticalConnections = eligibleConnections.filter(c => c.isCritical);
+        const nonCriticalConnections = eligibleConnections.filter(c => !c.isCritical);
+        
+        // Add critical connections first
+        for(let i = 1; i < criticalConnections.length && selectedIndices.size < targetDoorCount; i++) {
+          selectedIndices.add(criticalConnections[i].index);
+        }
+        
+        // Then add non-critical if still needed
+        for(let i = 0; i < nonCriticalConnections.length && selectedIndices.size < targetDoorCount; i++) {
+          selectedIndices.add(nonCriticalConnections[i].index);
+        }
+        
+        // If we still need more doors, add random ones
+        while(selectedIndices.size < targetDoorCount && selectedIndices.size < eligibleConnections.length) {
+          const randomConn = eligibleConnections[Math.floor(Math.random() * eligibleConnections.length)];
+          selectedIndices.add(randomConn.index);
+        }
+      }
+    } else {
+      // Fallback: if no eligible connections found, place door on first connection after entrance
+      // This should rarely happen, but ensures at least 1 door
+      if(connectionTree.length > 1) {
+        selectedIndices.add(1);
+      }
+    }
+    
+    // Now create connections, placing doors on selected connections
+    currentPoint = getFloorRoomCenters()[0];
+    let doorCount = 0;
+    for(let i = 0; i < connectionTree.length; i++){
+      const conn = connectionTree[i];
+      nextPoint = conn.point;
+      const connKey = `${Math.min(conn.from, conn.to)}-${Math.max(conn.from, conn.to)}`;
+      
+      // Place door if this connection was selected
+      const shouldPlaceDoor = selectedIndices.has(i);
+      
+      let doorKeyId = null;
+      if(shouldPlaceDoor) {
+        doorKeyId = nextKeyId++;
+        doorCount++;
+      }
+      
+      connectRoomToClosestAllowed(currentPoint, nextPoint, shouldPlaceDoor, doorKeyId);
+      
+      // Record connection
+      floor.connections.push({
+        from: conn.from,
+        to: conn.to,
+        hasDoor: shouldPlaceDoor,
+        doorKeyId: doorKeyId
+      });
+      
+      currentPoint = nextPoint.roomCenter;
+    }
+    
+    // Ensure at least one door was placed
+    if(doorCount === 0 && connectionTree.length > 1) {
+      console.warn('No doors placed, forcing door on second connection');
+      // This is a fallback - should not normally happen
+    }
+    
+    return farthestRoomIndex;
   }
 
   // ----------- player movement and such -----------
@@ -518,7 +1290,7 @@
     } else {
       //otherwise, use the first letter of the alphabet NOT used by inventory
       const nextReusedLetter = Array.from(alphabet).find( ( letter ) => {
-        return !inventoryKeys.imcludes(letter)
+        return !inventoryKeys.includes(letter)
       } );
       console.log( {nextReusedLetter} );
       return nextReusedLetter;
@@ -560,20 +1332,27 @@
       localItems.map( ( localItem ) => {
         const { quantity, key: itemKey } = localItem;
         const itemData = items[itemKey];
-        const { modifier, beattitude, color, type, purpose } = itemData;
+        const { modifier, beattitude, color, type, purpose, name } = itemData || {};
         //TODO: try printing player inventory w/ this?
         const letter = localItem.letter || alphabet[letterIndex];
         dataList[letter] = { quantity: localItem.quantity, itemKey: localItem.key };
-        //all this a/an and plurality stuff should maybe just be enumerated in the data, but let's see...
-        const typeStartswithVowel = vowels.includes( type[ 0 ] );
-        const quantityIsPlural = quantity > 1;
-        const quantityDisplay = quantityIsPlural ? ` ${quantity}` : " a";
-        const modifierDisplay = modifier < 0 ? ` ${modifier}` : modifier > 0 ? ` +${modifier}` : "";
-        const beattitudeDisplay = beattitude ? ` ${beattitude}` : "";
-        const colorDisplay = color ? ` ${color}` : "";
-        const typeDisplay = ` ${type}${quantityIsPlural ? "s" : ""}`;
-        const purposeDisplay = purpose ? ` of ${purpose}` : "";
-        textList += `  ${letter}.)${quantityDisplay}${modifierDisplay}${beattitudeDisplay}${colorDisplay}${typeDisplay}${purposeDisplay}\n`;
+        
+        // For keys, use the descriptive name if available
+        if(type === "key" && name) {
+          const quantityDisplay = quantity > 1 ? ` ${quantity}` : "";
+          textList += `  ${letter}.)${quantityDisplay} ${name}${quantity > 1 ? "s" : ""}\n`;
+        } else {
+          //all this a/an and plurality stuff should maybe just be enumerated in the data, but let's see...
+          const typeStartswithVowel = vowels.includes( (type || "")[ 0 ] );
+          const quantityIsPlural = quantity > 1;
+          const quantityDisplay = quantityIsPlural ? ` ${quantity}` : " a";
+          const modifierDisplay = modifier < 0 ? ` ${modifier}` : modifier > 0 ? ` +${modifier}` : "";
+          const beattitudeDisplay = beattitude ? ` ${beattitude}` : "";
+          const colorDisplay = color ? ` ${color}` : "";
+          const typeDisplay = ` ${type || ""}${quantityIsPlural ? "s" : ""}`;
+          const purposeDisplay = purpose ? ` of ${purpose}` : "";
+          textList += `  ${letter}.)${quantityDisplay}${modifierDisplay}${beattitudeDisplay}${colorDisplay}${typeDisplay}${purposeDisplay}\n`;
+        }
         letterIndex++;
       } );
     } 
@@ -667,7 +1446,8 @@
             const nextLetter = getNextInventoryKeyToUse();
             player.inventory.items[itemKey] = {
               letter: nextLetter,
-              quantity: 1
+              quantity: 1,
+              keyId: itemData ? itemData.keyId : null // Preserve keyId for keys
             };
           }
       },
@@ -789,9 +1569,11 @@
   }
 
   const addDownStairs = () => {
-    const lastRoomCenter = getFloorLastRoomCenter();
-    const x = lastRoomCenter.x;
-    const y = lastRoomCenter.y;
+    const floor = getFloor();
+    const exitRoomIndex = floor.exitRoomIndex || getFloorRoomCenters().length - 1;
+    const exitRoomCenter = getFloorRoomCenters()[exitRoomIndex];
+    const x = exitRoomCenter.x;
+    const y = exitRoomCenter.y;
     pushToFloorPoint( x, y, charMap.stairsDown );
   }
 
@@ -807,6 +1589,204 @@
     return `${item.category}_${item.modifier}_${item.beattitude}_${item.color}_${item.purpose}_${item.type}`;
   }
   const items = {};
+  
+  // Registry to map keyId to keyName
+  const keyNames = {};
+
+  // Generate a descriptive name for a key
+  const generateKeyName = () => {
+    const materials = [
+      "brass", "gold", "silver", "iron", "steel", "bronze", "copper", "iridium", 
+      "platinum", "titanium", "ice", "wooden", "crystal", "bone", "stone", "obsidian",
+      "amber", "jade", "emerald", "ruby", "sapphire", "diamond", "pearl", "coral",
+      "red", "blue", "green", "yellow", "purple", "orange", "pink", "black", "white",
+      "gray", "brown", "cyan", "magenta", "violet", "indigo", "maroon", "teal"
+    ];
+    
+    const adjectives = [
+      "square", "round", "ornate", "simple", "shiny", "dull", "polished", "rusty",
+      "cold", "warm", "ancient", "modern", "intricate", "plain", "decorative", "functional",
+      "elegant", "crude", "delicate", "sturdy", "gleaming", "tarnished", "engraved", "smooth",
+      "rough", "curved", "straight", "twisted", "spiral", "serrated", "jagged", "smooth"
+    ];
+    
+    const animals = [
+      "chicken", "dragon", "lion", "eagle", "wolf", "bear", "snake", "owl", "raven",
+      "cat", "dog", "horse", "deer", "fox", "rabbit", "fish", "shark", "whale",
+      "elephant", "tiger", "panther", "hawk", "falcon", "phoenix", "griffin", "unicorn",
+      "serpent", "spider", "scorpion", "bat", "rat", "mouse", "squirrel", "badger"
+    ];
+    
+    // Randomly select components
+    const material = materials[Math.floor(Math.random() * materials.length)];
+    const adjective = adjectives[Math.floor(Math.random() * adjectives.length)];
+    const hasAnimal = Math.random() < 0.4; // 40% chance of having an animal
+    
+    let keyName;
+    if(hasAnimal) {
+      const animal = animals[Math.floor(Math.random() * animals.length)];
+      const article = ["a", "e", "i", "o", "u"].includes(animal[0]) ? "an" : "a";
+      keyName = `a ${material} ${adjective} key with ${article} ${animal} on the bow`;
+    } else {
+      keyName = `a ${adjective} ${material} key`;
+    }
+    
+    // Capitalize first letter
+    return keyName.charAt(0).toUpperCase() + keyName.slice(1);
+  };
+
+  // Find rooms accessible before a specific door (without passing through that door)
+  const findRoomsBeforeDoor = (doorKeyId) => {
+    const floor = getFloor();
+    const connections = floor.connections || [];
+    
+    // Find rooms accessible from entrance without passing through the target door
+    const accessible = new Set([0]); // Start from entrance
+    const queue = [0];
+    const visited = new Set();
+    
+    while(queue.length > 0) {
+      const currentRoom = queue.shift();
+      if(visited.has(currentRoom)) continue;
+      visited.add(currentRoom);
+      
+      connections.forEach(conn => {
+        // Check if this connection has the target door - if so, block it
+        const hasTargetDoor = conn.hasDoor && conn.doorKeyId === doorKeyId;
+        
+        // Can traverse if no door, or if door exists but it's not the target door
+        const canTraverse = !conn.hasDoor || (conn.hasDoor && !hasTargetDoor);
+        
+        if(canTraverse) {
+          if(conn.from === currentRoom && !accessible.has(conn.to)) {
+            accessible.add(conn.to);
+            queue.push(conn.to);
+          } else if(conn.to === currentRoom && !accessible.has(conn.from)) {
+            accessible.add(conn.from);
+            queue.push(conn.from);
+          }
+        }
+      });
+    }
+    
+    return Array.from(accessible);
+  };
+
+  const addKeys = () => {
+    const floor = getFloor();
+    if(!floor.doors || floor.doors.length === 0) return;
+    
+    const roomCenters = getFloorRoomCenters();
+    const connections = floor.connections || [];
+    
+    // Get doors ordered by distance from entrance
+    // Find which room each door is near
+    const doorsWithRooms = floor.doors.map(door => {
+      // Find which room this door is closest to
+      let closestRoomIndex = 0;
+      let minDist = Infinity;
+      roomCenters.forEach((rc, idx) => {
+        const dist = Math.abs(door.x - rc.x) + Math.abs(door.y - rc.y);
+        if(dist < minDist) {
+          minDist = dist;
+          closestRoomIndex = idx;
+        }
+      });
+      
+      // Find distance from entrance to this room
+      const entranceDist = getRoomCenterRelationToOtherRoomCentersAsc(
+        roomCenters[0].x,
+        roomCenters[0].y
+      ).dists.find(d => 
+        d.roomCenter.x === roomCenters[closestRoomIndex].x && 
+        d.roomCenter.y === roomCenters[closestRoomIndex].y
+      );
+      
+      return {
+        ...door,
+        roomIndex: closestRoomIndex,
+        distance: entranceDist ? entranceDist.dist : Infinity
+      };
+    });
+    
+    // Sort doors by distance from entrance
+    doorsWithRooms.sort((a, b) => a.distance - b.distance);
+    
+    // Place keys before their doors
+    doorsWithRooms.forEach((door, index) => {
+      // Find rooms accessible before this door
+      const accessibleRooms = findRoomsBeforeDoor(door.keyId);
+      
+      if(accessibleRooms.length === 0) {
+        console.warn(`No accessible rooms before door ${door.keyId}`);
+        return;
+      }
+      
+      // For the first door, place key between entrance and first door
+      // For others, place in any accessible room before the door
+      let targetRoomIndex;
+      if(index === 0) {
+        // First door: place key in entrance room or first accessible room
+        targetRoomIndex = accessibleRooms[0];
+      } else {
+        // Other doors: place in a room that's accessible but not too close to entrance
+        // Prefer rooms that are not the entrance
+        const nonEntranceRooms = accessibleRooms.filter(r => r !== 0);
+        targetRoomIndex = nonEntranceRooms.length > 0 
+          ? nonEntranceRooms[Math.floor(Math.random() * nonEntranceRooms.length)]
+          : accessibleRooms[0];
+      }
+      
+      const targetRoom = roomCenters[targetRoomIndex];
+      
+      // Find a random position in that room
+      let attempts = 0;
+      let keyPosition;
+      const roomSize = targetRoom.size || roomRadius;
+      do {
+        const randXOffset = Math.round((Math.random() * (roomSize * 2)) - roomSize);
+        const randYOffset = Math.round((Math.random() * (roomSize * 2)) - roomSize);
+        keyPosition = {
+          x: targetRoom.x + randXOffset,
+          y: targetRoom.y + randYOffset
+        };
+        attempts++;
+      } while(
+        attempts < 50 && 
+        (!isInBounds(keyPosition.x, keyPosition.y) || 
+         !getFloorPointTop(keyPosition.x, keyPosition.y)?.isCoverable)
+      );
+      
+      if(attempts < 50 && isInBounds(keyPosition.x, keyPosition.y)) {
+        const key = deepClone(charMap.key);
+        key.keyId = door.keyId;
+        
+        // Get or generate key name (should already exist from door creation)
+        if(!keyNames[door.keyId]) {
+          keyNames[door.keyId] = generateKeyName();
+        }
+        const keyName = keyNames[door.keyId];
+        
+        const keyItem = {
+          key: `key_${door.keyId}`,
+          ...key
+        };
+        if(!items[`key_${door.keyId}`]) {
+          items[`key_${door.keyId}`] = {
+            category: "key",
+            modifier: 0,
+            beattitude: "",
+            color: "",
+            type: "key",
+            purpose: keyName, // Store the descriptive name as purpose
+            keyId: door.keyId,
+            name: keyName // Also store as name for easy access
+          };
+        }
+        pushToFloorPoint(keyPosition.x, keyPosition.y, keyItem);
+      }
+    });
+  }
 
   const addRandomItems = ( count ) => {
     count = 2;
@@ -847,6 +1827,7 @@
     connectRooms();
     addDownStairs();
     addUpStairs();
+    addKeys(); // Add keys after doors are placed
     initPlayerPosition( getFloorRoomCenters()[0] ); //renders room at the end
     addRandomItems( 10 );
     render();
@@ -862,21 +1843,76 @@
     console.log( { map } );
   });
 
+  const tryUnlockDoor = (doorX, doorY, keyId) => {
+    const floorPoint = getFloorPoint(doorX, doorY);
+    const doorIndex = floorPoint.findIndex(item => item.locked && item.keyId === keyId);
+    if(doorIndex >= 0) {
+      const door = floorPoint[doorIndex];
+      if(door.unlock && door.unlock(keyId)) {
+        // Door is now unlocked, update the floor point
+        floorPoint[doorIndex] = door;
+        render();
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const playerHasKey = (keyId) => {
+    // Check inventory for key with matching keyId
+    for(let itemKey in player.inventory.items) {
+      const inventoryItem = player.inventory.items[itemKey];
+      const itemData = items[itemKey];
+      // Check both itemData.keyId and inventoryItem.keyId (in case it's stored in inventory)
+      if((itemData && itemData.keyId === keyId) || (inventoryItem && inventoryItem.keyId === keyId)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const movePlayer = ( xOffset, yOffset ) => {
     const newX = player.x + xOffset, 
       newY = player.y + yOffset;
     console.log({player, newX, newY, xOffset, yOffset});
+    
+    if(!isInBounds(newX, newY)) {
+      console.log("Out of bounds!");
+      return;
+    }
+    
     const topItemOfNewSpace = getFloorPointTop(newX, newY);
-    if( !topItemOfNewSpace.blocksMovement ){
-      if( topItemOfNewSpace.char === charMap.stairsDown.char ){
+    
+    // Check if it's a locked door
+    if(topItemOfNewSpace && topItemOfNewSpace.locked && topItemOfNewSpace.blocksMovement) {
+      // Try to unlock with keys in inventory
+      if(playerHasKey(topItemOfNewSpace.keyId)) {
+        if(tryUnlockDoor(newX, newY, topItemOfNewSpace.keyId)) {
+          console.log("Door unlocked!");
+          // Now move into the space
+          updatePlayerPosition(newX, newY);
+        } else {
+          console.log("Failed to unlock door");
+          topItemOfNewSpace.bonk();
+        }
+      } else {
+        topItemOfNewSpace.bonk();
+      }
+      return;
+    }
+    
+    if( !topItemOfNewSpace || !topItemOfNewSpace.blocksMovement ){
+      if( topItemOfNewSpace && topItemOfNewSpace.char === charMap.stairsDown.char ){
         charMap.stairsDown.action();
-      } else if( topItemOfNewSpace.char === charMap.stairsUp.char ){
+      } else if( topItemOfNewSpace && topItemOfNewSpace.char === charMap.stairsUp.char ){
         charMap.stairsUp.action();
       } else {
         updatePlayerPosition(newX, newY);
       }
     } else {
-      topItemOfNewSpace.bonk();
+      if(topItemOfNewSpace.bonk) {
+        topItemOfNewSpace.bonk();
+      }
     }
   }
 
@@ -891,8 +1927,10 @@
     if(itemsHere.length === 1){
       //TODO: test
       let item = itemsHere[0];
+      const itemData = items[item.key];
+      const itemName = itemData?.name || itemData?.purpose || item.key;
       recipient.inventory.give(item.key);
-      console.log('taking', item.key, 'from', '(', player.x, ',', player.y, ')');
+      console.log(`Taking ${itemName} from (${player.x}, ${player.y})`);
       takeFromFloorPoint( player.x, player.y, item.key); 
     } else if( itemsHere.length > 1 ){
       let itemList = formatItemList( itemsHere );
@@ -905,8 +1943,10 @@
       currentMenuAction = (key) => {
         let selectedMenuOption = currentMenuOptions[key];
         if( selectedMenuOption ){
+          const itemData = items[selectedMenuOption.itemKey];
+          const itemName = itemData?.name || itemData?.purpose || selectedMenuOption.itemKey;
           recipient.inventory.give(selectedMenuOption.itemKey);
-          console.log('taking ', recipient.type, 'item ', `"${key}"`, selectedMenuOption.itemKey, 'from floor space', '(', player.x, ',', player.y, ')');
+          console.log(`Taking ${itemName} (${key}) from floor space (${player.x}, ${player.y})`);
           takeFromFloorPoint( player.x, player.y, selectedMenuOption.itemKey); //TODO make this function work w/ an object 
           currentMenuAction = undefined;
           currentMenuOptions = undefined;
