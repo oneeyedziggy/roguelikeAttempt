@@ -1,0 +1,1066 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>yarl!</title>
+</head>
+<body>
+<textarea id="coolStuff" rows="51" cols="141">
+</textarea>
+<br>
+<button id="initAndDraw">initAndDraw</button>
+<button id="getMap">getMap</button>
+
+</body>
+<script>
+  console.clear();
+  (()=>{
+  let currentMenuAction;
+  let currentMenuOptions;
+
+  //!!! so long as you're only using primitives, arrays, and objects, no sets/maps/symbols etc..
+  const deepClone = ( obj ) => {
+    if( typeof obj !== "object" ){ //implicitly catches arrays where type === "object" but constructor.name === "Array"
+      return obj;
+    } else {
+      let newObj;
+      if(obj.constructor.name === "Array"){
+        newObj = [];
+      } else {
+        newObj = {}
+      }
+      for( let key in obj ){
+        newObj[key] = deepClone( obj[ key ] );
+      }
+      return newObj;
+    }
+  }
+
+  const textArea = document.getElementById('coolStuff');
+  const width = 140, height = 50;
+  const roomCount = 8;
+  const roomRadius = 5;
+  let map = {
+    currentFloor: 1,
+    floors: []
+  };
+
+  //this holds the base categories of things and their map and rendering related properties (TODO: maybe break out actions)
+  const charMap = {
+    //todo: add/generate index for reverse referencing characters by, like charmap.index[">"].action or whatever
+    player: {
+      char: "@",
+      blocksMovement: true,
+      isCoverable: false,
+      bonk: () => {
+        console.log( "you bonk a into someone familiar" );
+      }
+    },
+    plainFloor: {
+      char: ".",
+      blocksMovement: false,
+      isCoverable: true
+    },
+    path: { 
+      char: "X",
+      blocksMovement: false,
+      isCoverable: true
+    },
+    stairsDown: {
+      char: ">",
+      blocksMovement: false,
+      isCoverable: false,
+      action: ()=>moveFloors(1)
+    },
+    stairsUp: {
+      char: "<",
+      blocksMovement: false,
+      isCoverable: false, 
+      action: ()=>moveFloors(-1)
+    },
+    wall: { 
+      char: "█",
+      blocksMovement: true,
+      isCoverable: false,
+      bonk: () => {
+        console.log( "you bonk a wall" );
+      }
+    },
+    potion: {
+      char: "&",
+      blocksMovement: false,
+      isCoverable: true
+    },
+    weapon: {
+      char: "†",
+      blocksMovement: false,
+      isCoverable: true
+    },
+    monster: {
+      char: "M",
+      blocksMovement: true,
+      isCoverable: false,
+      bonk: () => {
+        console.log( "You bonk a monster" );
+      }
+    },
+    void: {
+      char: undefined,
+      blocksMovement: true,
+      isCoverable: false,
+      bonk: () => {
+        console.log( "You bonk into the nothingness, and the nothingness bonks back into you!" );
+      }
+    },
+  }
+
+  const itemDetails = {
+    [charMap.weapon.char]: {
+      variants: {
+        sword: {
+
+        },
+        dagger: {
+
+        }
+      }
+    },
+    [charMap.potion.char]: {
+      variants: {
+        red: {
+
+        },
+        blue: {
+
+        }
+      }
+
+    }
+  }
+
+  const monsterDetails = {
+    [charMap.monster.char]: {
+      variants: {
+
+      }
+    }
+  }
+
+  const reverseCharmap = {};
+  for( let charMapping in charMap ){
+    reverseCharmap[ charMap[charMapping].char ] = charMapping;
+  }
+  console.log( { charMap, reverseCharmap } );
+
+
+  const getDefaultFloorValue = () => {
+    return {
+      grid: [],
+      roomCenters: []
+    };
+  }  
+
+  const moveFloors = ( direction ) => {
+    //remove the player from the current floor (so they're not still here when they come back)
+    if( getFloorPointTop( player.x, player.y )?.char === charMap.player.char ){
+      popFromFloorPoint( player.x, player.y );
+    }
+    map.currentFloor += direction;
+
+    if( direction > 0 ){ // down
+      if( !getFloor() ){
+        initAndDraw();
+      } else {
+        //set player at start 
+        initPlayerPosition( getFloorRoomCenters()[ 0 ] );
+      }
+    } else { // up
+      //set player at end
+      initPlayerPosition( getFloorLastRoomCenter() );
+    }
+  }
+
+  const getFloorRoomCenters = ( floor = map.currentFloor ) => {
+    return map.floors[ floor ].roomCenters;
+  }
+  const getFloorLastRoomCenter = ( floor = map.currentFloor ) => {
+    const roomCenters = getFloorRoomCenters();
+    return roomCenters[ roomCenters.length - 1 ];
+  }
+  const setFloorRoomCenters = ( value, floor = map.currentFloor ) => {
+    return map.floors[ floor ].roomCenters = value ;
+  }
+
+  const getFloor = ( floor = map.currentFloor ) => {
+    return map.floors[ floor ];
+  }
+  const setFloor = ( val, floor = map.currentFloor ) => {
+    return map.floors[ floor ] = val;
+  }
+  const getFloorGrid = ( floor = map.currentFloor ) => {
+    return map.floors[ floor ].grid;
+  }
+  const getFloorPoint = ( x, y, floor = map.currentFloor ) => {
+    const floorGrid = getFloorGrid( floor );
+    if(!floorGrid[y] || !floorGrid[ y ][ x ]){
+      console.warn('floorGrid point missing');
+      debugger;
+    }
+    return floorGrid[ y ][ x ];
+  }
+
+  const getFloorPointTop = ( x, y, floor = map.currentFloor ) => {
+    const floorPoint = getFloorPoint( x, y, floor );
+    return floorPoint[ floorPoint.length - 1 ];
+  }
+  
+  const pushToFloorPoint = ( x, y, val, floor = map.currentFloor ) => {
+    console.log( `pushing item of type ${typeof val} to floor point ( ${x}, ${y}, ${floor})`);
+    const instancedItem = deepClone( val );
+    //this deepClone causes instances of item to start to be able to differ from that in charMap
+    console.log({who:'pushToFloorPoint', instancedItem});
+    return getFloorPoint( x, y, floor ).push( instancedItem );
+  }
+  
+  const popFromFloorPoint = ( x, y, floor = map.currentFloor ) => {
+    return getFloorPoint( x, y, floor ).pop();
+  }
+
+  const takeFromFloorPoint = ( x, y, itemKey ) => {
+    const floorPoint = getFloorPoint( x, y );
+    const itemIndex = floorPoint.findIndex( item => item.key === itemKey );
+    //}
+    let result;
+    //don't let them steal the floor... until items and such are stored separately or some other check becomes appropriate
+    if( itemIndex >= 0 ){
+      result = floorPoint.splice( itemIndex, 1 );
+    }
+    return result;
+  }
+
+  // -------------- more inventory stuff? ---------------
+
+  const getRandPositionInRandRoom = ( floor = map.currentFloor ) => {
+    const localRoomCenters = getFloorRoomCenters();
+    const randRoomIndex = Math.round( Math.random() * ( localRoomCenters.length - 1 ) );
+    const randRoomCenter = localRoomCenters[ randRoomIndex ];
+
+    if(!randRoomCenter?.x){
+      debugger;
+    }
+    let randXOffset = Math.round(( Math.random() * ( roomRadius * 2 ) ) - ( roomRadius ) );
+    let randYOffset = Math.round(( Math.random() * ( roomRadius * 2 ) ) - ( roomRadius ) );
+    
+    let newX = randRoomCenter.x + randXOffset;
+    let newY = randRoomCenter.y + randYOffset;
+
+    //reRoll if we end up randomly picking stairs
+    let limiter = 0;
+    let floorTopPoint = getFloorPointTop( newX, newY );
+    while ( !floorTopPoint.isCoverable ) {
+      randXOffset = Math.round(( Math.random() * ( roomRadius * 2 ) ) - ( roomRadius ) );
+      randYOffset = Math.round(( Math.random() * ( roomRadius * 2 ) ) - ( roomRadius ) );
+      newX = randRoomCenter.x + randXOffset;
+      newY = randRoomCenter.y + randYOffset;
+      floorTopPoint = getFloorPointTop( newX, newY );
+
+      limiter++;
+    }
+
+    return {x: newX, y: newY}
+  }
+
+
+  // -------------- room util stuff -----------------
+
+  const getRoomDataTopLayer = () => {
+    return getFloorGrid().map( ( row ) => {
+      return row.map( ( column ) => {
+        return column[ column.length - 1 ];
+      })
+    })
+  }  
+
+  const initRoomData = () => {
+    setFloor( getDefaultFloorValue() );
+    //stub out map.floors[map.currentFloor].grid so that setting getFloorPoint( x, y ) isn't a runtime error
+    for( let y = 0; y < height; y++ ){
+      getFloorGrid()[y] = [];
+      for( let x = 0; x < width; x++ ){
+        getFloorGrid()[y][x] = [];
+      }
+    }
+  }
+
+  //get list of a points distances' to all other points
+  const getRoomCenterRelationToOtherRoomCentersAsc = (x, y) => {
+    const result = {point: [x,y], dists: []};
+    getFloorRoomCenters().map( ( roomCenter ) => {
+      if(!(x === roomCenter.x && y === roomCenter.y ) ){
+        const xdiff = roomCenter.x - x,
+          ydiff = roomCenter.y - y,
+          dist = Math.round( Math.sqrt( xdiff**2 + ydiff**2) );
+        result.dists.push( { roomCenter, dist, xdir: Math.sign(xdiff), ydir: Math.sign(ydiff) } );  
+      }
+    });
+    result.dists = result.dists.sort((a,b)=>{
+      return a.dist - b.dist;
+    });
+    return result;
+  }
+
+  const getAllRoomCentersRelationToOtherRoomCenters = ()=>{
+    return getFloorRoomCenters().map((roomCenter)=>{
+      return getRoomCenterRelationToOtherRoomCentersAsc(roomCenter.x,roomCenter.y);
+    }); 
+  };
+
+  const average = ( arr ) => {
+    return arr.reduce( ( item, acc ) => item + acc, 0 ) / arr.length;
+  }
+
+  let stepsRequired;
+  const getRandomValidRoomCenter = () => {
+    const minSeedPointSpacing = 20; //width*height*(0.00043*roomCount)-ish?
+    const halfMinSpacing = Math.ceil( minSeedPointSpacing / 2 );
+    const maxSteps = 100;
+    const edgeBuffer = 2;
+    let proposedX, proposedY, tooClose = true, steps = 0;
+
+    while ( ( getFloorRoomCenters().length === 0 || tooClose ) && steps < maxSteps){
+      proposedX = Math.round( Math.random() * ( width - minSeedPointSpacing ) + halfMinSpacing),
+      proposedY =  Math.round( Math.random() * ( height - minSeedPointSpacing ) + halfMinSpacing ),
+      tooClose = getRoomCenterRelationToOtherRoomCentersAsc(proposedX,proposedY).dists.some( ( relation ) => {
+        return relation.dist < minSeedPointSpacing;
+      });
+      const pointIsDuplicate = getFloorRoomCenters().some( ( roomCenter ) => {
+        return roomCenter.x === proposedX && roomCenter.y === proposedY;
+      });
+      if( pointIsDuplicate || proposedX < roomRadius + edgeBuffer ||  proposedX > width - ( roomRadius + edgeBuffer ) ||
+        proposedY < roomRadius + edgeBuffer ||  proposedY > height - ( roomRadius + edgeBuffer ) ){
+          tooClose = true;
+      }
+      steps++;
+    }
+    if(steps >= maxSteps && tooClose){
+      console.error( `getSeedPoint gave up after ${maxSteps} steps`);
+    }
+    stepsRequired.push( steps - 1 );
+    return { 
+        x: proposedX,
+        y: proposedY
+    }
+  };
+
+  const setNewRoomCenters = ( count ) => {
+    setFloorRoomCenters( [] );
+    stepsRequired = [];
+    for( let i = 0; i < count; i++ ){
+      getFloorRoomCenters().push( getRandomValidRoomCenter() );
+    }
+  } 
+
+  const render = () => {
+    let roomString = "";
+    //TODO: figure out how to just update a single tile w/o iterating through the whole room
+    const currentFloorTopLayer = getRoomDataTopLayer();
+    for(let y = 0; y < currentFloorTopLayer.length; y++){ 
+      for(let x = 0; x < currentFloorTopLayer[y].length; x++){
+         roomString += (currentFloorTopLayer[y][x]?.char || items[currentFloorTopLayer[y][x]]?.char) ?? " ";
+      }
+      roomString += "\n";
+    }
+    textArea.value = roomString;
+  }
+
+  const setRoomData = () => {
+    //for all roomCenters
+    for( let r = 0; r < getFloorRoomCenters().length; r++ ){
+      //set all tiles within {roomRadius} of the center, to plain floor
+      const currentMapCenter = getFloorRoomCenters()[r];
+      //assumption that currentMapCenter.y - roomRadius > 0 and currentMapCenter.y + roomRadius < height
+      const yMin = currentMapCenter.y - roomRadius, 
+        yMax = currentMapCenter.y + roomRadius;
+      for(let y = yMin; y <= yMax; y++){ 
+        const xMin = currentMapCenter.x - roomRadius,
+          xMax = currentMapCenter.x + roomRadius;
+        //assumption that currentMapCenter.x - roomRadius > 0 and currentMapCenter.x + roomRadius < width
+        for(let x = xMin; x <= xMax; x++){
+          if( [xMin, xMax].includes(x) || [yMin, yMax].includes(y) ){
+            pushToFloorPoint( x, y, charMap.wall );
+          } else {
+            pushToFloorPoint( x, y, charMap.plainFloor );
+          }
+        }
+      }
+    }
+  }
+
+  //todo: make this a generic find obj in array<obj>
+  const isPointObjInPointArr = ( point, pointArr ) => {
+    if(point && pointArr){
+      return pointArr.some( (arrPoint) => {
+        return arrPoint.x === point.roomCenter.x && arrPoint.y === point.roomCenter.y;
+      });
+    } else {
+      return false;
+    }
+  }
+
+  const getNearestPointAllowed = ( originPoint, disallowed ) => {
+    //more rules
+    // - if the room overlaps the opposite coord... go half way, then switch coords... then switch back
+    // - randomize starting in the x vs y direction
+    // - 
+    const { x: originX, y: originY } = originPoint;
+
+    //n here is Nth closest, and 
+    const closestPoints = getRoomCenterRelationToOtherRoomCentersAsc( originX, originY ).dists;
+    let closestPointIndex = 0;
+    let closestPoint = closestPoints[closestPointIndex];
+    while(isPointObjInPointArr(closestPoint,disallowed) && closestPointIndex <= closestPoints.length){
+      closestPoint = closestPoints[closestPointIndex]; 
+      closestPointIndex++;
+    }
+    return closestPoint;
+  };
+
+  const connectRoomToClosestAllowed = ( originPoint, destPoint ) => {
+    const { x: originX, y: originY } = originPoint;
+    if(!destPoint){
+      debugger;
+    }
+    let { roomCenter: { x: destX, y: destY } } = destPoint;
+
+    let currX = originX,// + (destPoint.xdir * roomRadius), 
+      currY = originY;// + (destPoint.ydir * roomRadius);
+    // destX += (destPoint.xdir * roomRadius) * -1, 
+    // destY += (destPoint.ydir * roomRadius) * -1;
+    //TODO: shuffle the order of these randomly
+    let xSteps = 0, ySteps = 0;
+    while(currX !== destX && xSteps < width) {
+      //if the position is in bounds (TODO: figure out why it wouldn't be and remove this)
+      if(currY > 0 && currY < height && currX > 0 && currX < width){
+        //and the block is empty or a wall (let paths carve through walls)
+        if (getFloorPointTop( currX, currY )?.char === charMap.void.char || 
+          getFloorPointTop( currX, currY )?.char === charMap.wall.char) {
+            pushToFloorPoint( currX, currY, charMap.path );
+            for(let wallX = currX - 1; wallX <= currX + 1; wallX++){
+              for(let wallY = currY - 1; wallY <= currY + 1; wallY++){
+                if( getFloorPointTop( wallX, wallY )?.char === charMap.void.char){
+                  pushToFloorPoint( wallX, wallY, charMap.wall);
+                }
+              }
+            }
+        };
+        currX += destPoint.xdir;
+      }
+      xSteps++;
+    }
+    if(xSteps === width){
+      console.log('x needed too many steps', {originPoint, destPoint, currX, currY});
+    }
+    while(currY !== destY && ySteps < height) { 
+      if(currY > 0 && currY < height && currX > 0 && currX < width){
+        if (getFloorPointTop( currX, currY )?.char === charMap.void.char || 
+        getFloorPointTop( currX, currY )?.char === charMap.wall.char) {
+          pushToFloorPoint( currX, currY, charMap.path );
+          for(let wallX = currX - 1; wallX <= currX + 1; wallX++){
+            for(let wallY = currY - 1; wallY <= currY + 1; wallY++){
+              if( getFloorPointTop( wallX, wallY )?.char === charMap.void.char){
+                pushToFloorPoint( wallX, wallY, charMap.wall);
+              }
+            }
+          }
+        };
+        currY += destPoint.ydir;
+      }
+      ySteps++;
+    }
+    if(ySteps === height){
+      console.log('y needed too many steps', {originPoint, destPoint, currX, currY});
+    }
+  }
+
+  // this SHOULD... follow a chain, adding the nearest unconnected item to the chain
+  // sometimes cuts through already-connected rooms, making loops or double hallways
+  const connectRooms = () => {
+    let connectedPoints = [ getFloorRoomCenters()[0] ];
+    let currentPoint = getFloorRoomCenters()[0], nextPoint;
+    for(let i = 0; i < getFloorRoomCenters().length - 1; i++){
+      nextPoint = getNearestPointAllowed(currentPoint, connectedPoints);
+      connectRoomToClosestAllowed(currentPoint, nextPoint);
+      connectedPoints.push(nextPoint.roomCenter);
+      currentPoint = nextPoint.roomCenter;
+    }
+  }
+
+  // ----------- player movement and such -----------
+
+  const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const getNextInventoryKeyToUse = () => {
+    const inventoryKeys = player.inventory.getLetters();
+
+    let lastLetterIndex = -1;
+    for( let i = 0; i < inventoryKeys.length; i++){
+      const indexOfCurrentLetterInAlphabet = alphabet.indexOf( inventoryKeys[ i ] );
+      if(indexOfCurrentLetterInAlphabet > lastLetterIndex ){
+        lastLetterIndex = indexOfCurrentLetterInAlphabet;
+      }
+    }
+    //if we have unused space at the end of the alphabet
+    if( lastLetterIndex < alphabet.length - 1 ){
+      // use the next available letter after the last used one
+      const nextUnusedLetter = alphabet[lastLetterIndex + 1];
+      console.log( { nextUnusedLetter } );
+      return nextUnusedLetter;
+    } else {
+      //otherwise, use the first letter of the alphabet NOT used by inventory
+      const nextReusedLetter = Array.from(alphabet).find( ( letter ) => {
+        return !inventoryKeys.imcludes(letter)
+      } );
+      console.log( {nextReusedLetter} );
+      return nextReusedLetter;
+    }
+  }
+
+  const formatItemList = ( itemList ) => {
+    const collapsedCategories = itemList.reduce( (acc, item) => {
+      const itemData = items[item.key];
+      if( !acc[itemData.category] ){
+        acc[itemData.category] = [{quantity: 1, key: item.key}];
+      } else {
+        const exactItemWasIncremented = acc[itemData.category].some( (localItem, index) => {
+          let didFind = false;
+          if( localItem.key === item.key ) {
+            acc[itemData.category][index].quantity++;
+            didFind = true;
+          }
+          return didFind;
+        } );
+        if( !exactItemWasIncremented ){
+          acc[itemData.category].push({quantity: 1, key: item.key});
+        }
+      }
+      return acc;
+    }, {});
+
+    let dataList = {};
+    let letterIndex = 0;
+    let textList = "";
+    const vowels = [ "a", "e", "i", "o", "u" ];
+    for( let category in collapsedCategories ) {
+      const localItems = collapsedCategories[ category ];
+      if( localItems.length === 1){
+        textList += `${category}:\n`;
+      } else if( localItems.length > 1 ){
+        textList += `${category}s:\n`;
+      }
+      localItems.map( ( localItem ) => {
+        const { quantity, key: itemKey } = localItem;
+        const itemData = items[itemKey];
+        const { modifier, beattitude, color, type, purpose } = itemData;
+        //TODO: try printing player inventory w/ this?
+        const letter = localItem.letter || alphabet[letterIndex];
+        dataList[letter] = { quantity: localItem.quantity, itemKey: localItem.key };
+        //all this a/an and plurality stuff should maybe just be enumerated in the data, but let's see...
+        const typeStartswithVowel = vowels.includes( type[ 0 ] );
+        const quantityIsPlural = quantity > 1;
+        const quantityDisplay = quantityIsPlural ? ` ${quantity}` : " a";
+        const modifierDisplay = modifier < 0 ? ` ${modifier}` : modifier > 0 ? ` +${modifier}` : "";
+        const beattitudeDisplay = beattitude ? ` ${beattitude}` : "";
+        const colorDisplay = color ? ` ${color}` : "";
+        const typeDisplay = ` ${type}${quantityIsPlural ? "s" : ""}`;
+        const purposeDisplay = purpose ? ` of ${purpose}` : "";
+        textList += `  ${letter}.)${quantityDisplay}${modifierDisplay}${beattitudeDisplay}${colorDisplay}${typeDisplay}${purposeDisplay}\n`;
+        letterIndex++;
+      } );
+    } 
+    return { textList, dataList };
+  }
+
+  const player = {
+    x: 0, 
+    y: 0,
+    type: 'player',
+    //{ char: charMap.char, }
+    //opinion, size, age, shape, colour, origin, material, purpose
+    // +3 large ancient triangular red japanese iron stabbing sword
+    // +3 1 obsidian mace
+    // modifier, beattitude, color, type, purpose
+    // -1 blessed iron sword of plenty
+    // +2 uncursed purple potion of levitation 
+    inventory: {
+      getLetters: () => {
+        let letters = [];
+        for( let category in player.inventory.items ){
+          const playerItems = player.inventory.items[ category ];
+          for( let i = 0; i < items.length; i++ ){
+            letters.push(playerItems[i].letter);
+          }
+        }
+        return letters;
+      },
+      items: {},
+      has: ( item ) => {
+        if( player.inventory.items[ item.category ] ){
+          //return index of item in player.inventory
+          //strip letter and quantity from items to be able to search through generically 
+          const { letter, quantity, ...bareItem } = item;
+          const stringifiedItem = JSON.stringify(bareItem);
+          const stringifiedList = player.inventory.items[ item.category ].map( ( innerItem ) => {
+            //strip letter and quantity from items to be able to search through generically 
+            const { letter, quantity, ...bareInnerItem } = innerItem;
+            return JSON.stringify( bareInnerItem );
+          });
+          return stringifiedList.indexOf(stringifiedItem);
+        } else {
+          return false;
+        }
+      },
+      add: ( itemKey ) => {
+        const itemData = items[itemKey];
+        //figure out whether you have one of this exact item
+        const playerOwnedMatchingItem = player.inventory.items[itemKey];
+        //if so, just increase the quantity
+        if(playerOwnedMatchingItem){
+          playerOwnedMatchingItem.quantity++;
+        //otherwise add a new variant
+        } else {
+          const nextLetter = getNextInventoryKeyToUse();
+          player.inventory.items[itemKey] = {
+            letter: nextLetter,
+            quantity: 1
+          };
+        }
+      },
+      remove: ( itemKey ) => {
+        if( player.inventory.items[itemKey]?.quantity > 1 ){
+          player.inventory.items[itemKey].quantity--;
+        } else {
+          delete player.inventory.items[itemKey];
+        }
+        // const playerItems = player.inventory.items;
+        // if( typeof item === "object" ){
+        //   if( playerItems[ item.category ] ){
+        //     //find the position if the player has the time
+        //     const index = player.inventory.has(item);
+        //     let result;
+        //     if( index >= 0){
+        //       if( playerItems[ item.category ][index].quantity > 1 ){
+        //         playerItems[ item.category ][index].quantity--;
+        //         result = playerItems[ item.category ][index];
+        //       } else {
+        //         result = playerItems[ item.category ].splice( index, 1 );
+        //       }
+        //     }
+        //     if(playerItems[ item.category ].length === 0){
+        //       delete playerItems[ item.category ];
+        //     }
+        //     return result;
+        //   } else {
+        //     console.log("you don't have any of these to remove");
+        //     return false;
+        //   }
+        // } else if ( typeof item === "string" ){
+        //   for( let category in player.inventory.items ){
+        //     const items = playerItems[ category ];
+        //     const foundItem = items.find( (innerItem) => innerItem.letter === item );
+        //     if(foundItem){
+        //       //TODO: recursive?
+        //       return player.inventory.remove(foundItem);
+        //     }
+        //   }
+        // }
+        // return false; 
+      },
+      open: () => {
+        const inventoryArray = [];
+        Object.entries(player.inventory.items).forEach((item => {
+          for( let i = 0; i < item[1].quantity; i++){
+            inventoryArray.push( {key: item[0]} );
+          }
+        }))
+        const formattedItemList = formatItemList(inventoryArray);
+        console.log( formattedItemList.textList );
+        
+        currentMenuOptions = formattedItemList.dataList;
+        currentMenuAction = (key) => {
+          const selectedMenuOption = currentMenuOptions[key];
+          if( selectedMenuOption ){
+            //todo: get from list of valid actions from item types?
+            const newMenuOptions = {
+              d: "drop",
+              u: "use",
+              e: "equip",
+              i: "inspect", //print item flavor text?
+              t: "throw", //induce direction choice, then raytrace there, do some impact action on (or right before?) impacted tile
+            };
+            let prompt = "";
+            for( option in newMenuOptions ){
+              prompt += `${option}.) ${newMenuOptions[option]}\n`;
+            }
+            console.log(prompt);
+            //takeFromFloorPoint( player.x, player.y, selectedMenuOption.itemKey); //TODO make this function work w/ an object 
+            currentMenuAction = ( key ) => {
+              switch ( key ) {
+                case "d":
+                  player.inventory.remove(selectedMenuOption.itemKey);
+                  console.log( `Dropping ${selectedMenuOption.itemKey} to floor point ( ${player.x}, ${player.y})` );
+                  //TODO: make a method to push under top item of floor point?
+                  const playerChar = popFromFloorPoint( player.x, player.y );
+                  pushToFloorPoint( player.x, player.y, {
+                    key: selectedMenuOption.itemKey,
+                    ...charMap[items[selectedMenuOption.itemKey].category]
+                    } );
+                  pushToFloorPoint( player.x, player.y, playerChar );
+                  currentMenuAction = undefined;
+                  currentMenuOptions = undefined;
+                  break;
+                case "e":
+                  break;
+                case "i":
+                  break;
+                case "t":
+                  break;
+                case "Escape":
+                  console.log('You decide against doing anything with this item.');
+                  currentMenuAction = undefined;
+                  currentMenuOptions = undefined;
+                  break;
+                default:
+                  console.log('Please make a valid selection');
+                  break;
+              }
+            };
+          } else if ( key=== "Escape" ) {
+            console.log('You decide against doing anything with these items.');
+            currentMenuAction = undefined;
+            currentMenuOptions = undefined;
+          } else {
+            console.log('Please make a valid selection');
+          }
+        }; 
+      }
+    },
+  }
+  //unit test material
+  //add one
+  // player.inventory.give( { category: "weapon", modifier: 3, beattitude: "uncursed", color: "red", type: "knife", purpose: "stabbing" } );
+  // //add 2
+  // player.inventory.give( { category: "potion", modifier: -1, beattitude: "cursed", color: "clear", type: "potion", purpose: "hydrating" } );
+  // //add 3, a second item w/ a recurring type 
+  // player.inventory.give( { category: "potion", modifier: 2, beattitude: "blessed", color: "orange", type: "potion", purpose: "juice" } );
+  // //remove 2 to test take
+  // player.inventory.take( { category: "potion", modifier: -1, beattitude: "cursed", color: "clear", type: "potion", purpose: "hydrating" } );
+  // //add 4 to test next-letter acquisition
+  // player.inventory.give( { category: "weapon", modifier: -2, beattitude: "cursed", color: "blue", type: "flail", purpose: "balls" } );
+  // //add 5 - an exact duplicate of 3 to test quantity display
+  // player.inventory.give( { category: "potion", modifier: 2, beattitude: "blessed", color: "orange", type: "potion", purpose: "juice" } );
+  // // add 2 more of #1 then remove one of them to test quantity decrementing
+  // player.inventory.give( { category: "weapon", modifier: 3, beattitude: "uncursed", color: "red", type: "knife", purpose: "stabbing" } );
+  // player.inventory.give( { category: "weapon", modifier: 3, beattitude: "uncursed", color: "red", type: "knife", purpose: "stabbing" } );
+  // player.inventory.take( { category: "weapon", modifier: 3, beattitude: "uncursed", color: "red", type: "knife", purpose: "stabbing" } );
+  // player.inventory.take( { category: "weapon", modifier: 3, beattitude: "uncursed", color: "red", type: "knife", purpose: "stabbing" } );
+  // //take one of item 3 / c to test take by letter
+  // player.inventory.take( "c" );
+  // console.log( { inv: player.inventory.items } );
+  // console.log( player.inventory.list() );
+
+  //TODO:
+  /*
+    x generate loot
+      - level appropriate?    
+    x store item in map tile
+    - pick up loot
+    - select which loot given multiple items on one map tile
+    - execute actions for a given item by letter
+  */
+
+  const updatePlayerPosition = (x, y) => {
+    //NOTE: just a safety... might need to change if player.char changes from, like invisibility or polymorph or whatever
+    if( getFloorPointTop( player.x, player.y )?.char === charMap.player.char ){
+      popFromFloorPoint( player.x, player.y )
+    }
+    pushToFloorPoint( x, y, charMap.player );
+    player.x = x;
+    player.y = y;
+    render();
+  }
+
+  const drawPlayer = () => {
+    updatePlayerPosition(player.x,player.y);
+  }
+  
+  const initPlayerPosition = ( toPoint ) => {
+    player.x = toPoint.x; //+1's temp to keep from overwriting stairs
+    player.y = toPoint.y;
+    drawPlayer();
+  }
+
+  const addDownStairs = () => {
+    const lastRoomCenter = getFloorLastRoomCenter();
+    const x = lastRoomCenter.x;
+    const y = lastRoomCenter.y;
+    pushToFloorPoint( x, y, charMap.stairsDown );
+  }
+
+  const addUpStairs = () => {
+    if( map.currentFloor > 1 ){
+      const x = getFloorRoomCenters()[0].x;
+      const y = getFloorRoomCenters()[0].y;
+      pushToFloorPoint( x, y, charMap.stairsUp );
+    }
+  }
+
+  const hashItem = ( item ) => {
+    return `${item.category}_${item.modifier}_${item.beattitude}_${item.color}_${item.purpose}_${item.type}`;
+  }
+  const items = {};
+
+  const addRandomItems = ( count ) => {
+    //count = 2;
+    let randomPosition;
+    const randomItems = [
+      { category: "weapon", modifier: 3, beattitude: "uncursed", color: "red", type: "knife", purpose: "stabbing" },
+      { category: "weapon", modifier: -2, beattitude: "cursed", color: "blue", type: "flail", purpose: "balls" },
+      { category: "weapon", modifier: -2, beattitude: "cursed", color: "blue", type: "flail", purpose: "balls" },
+      { category: "potion", modifier: -1, beattitude: "cursed", color: "clear", type: "potion", purpose: "hydrating" },
+      { category: "potion", modifier: -1, beattitude: "cursed", color: "clear", type: "potion", purpose: "hydrating" },
+      { category: "potion", modifier: -1, beattitude: "cursed", color: "clear", type: "potion", purpose: "hydrating" },
+      { category: "potion", modifier: 2, beattitude: "blessed", color: "orange", type: "potion", purpose: "juice" },
+      { category: "potion", modifier: 2, beattitude: "blessed", color: "orange", type: "potion", purpose: "juice" },
+      { category: "potion", modifier: 2, beattitude: "blessed", color: "orange", type: "potion", purpose: "juice" },
+      { category: "potion", modifier: 2, beattitude: "blessed", color: "orange", type: "potion", purpose: "juice" },
+      // { category: "monster", modifier: 0, beattitude: "", color: "mischevous", type: "kobold", purpose: "" }
+    ];
+    let randNum;
+    let randItem;
+    for(let i = 0; i < count; i++){
+      randomPosition = { x: player.x + 1, y: player.y + 1};   //getRandPositionInRandRoom();
+      randNum = i % randomItems.length;
+      randItem = randomItems[ randNum ];
+      //TODO: sort specific items and categories
+      const itemKey = hashItem(randItem);
+      const pushedItem = { key: itemKey, ...charMap[randItem.category]};
+      if(!items[itemKey]){
+        items[itemKey] = randItem;
+      }
+      pushToFloorPoint(randomPosition.x, randomPosition.y, pushedItem );
+    }
+  }
+  
+  const initAndDraw = () => {
+    initRoomData();
+    setNewRoomCenters(roomCount);
+    setRoomData();
+    connectRooms();
+    addDownStairs();
+    addUpStairs();
+    initPlayerPosition( getFloorRoomCenters()[0] ); //renders room at the end
+    addRandomItems( 10 );
+    render();
+  };
+  initAndDraw();
+  
+  //attach events
+  const initAndDrawElement = document.getElementById("initAndDraw");
+  initAndDrawElement.addEventListener("click", initAndDraw);
+  //attach events
+  const getMapElement = document.getElementById("getMap");
+  getMapElement.addEventListener("click", () => { 
+    console.log( { map } );
+  });
+
+  const movePlayer = ( xOffset, yOffset ) => {
+    const newX = player.x + xOffset, 
+      newY = player.y + yOffset;
+    console.log({player, newX, newY, xOffset, yOffset});
+    const topItemOfNewSpace = getFloorPointTop(newX, newY);
+    if( !topItemOfNewSpace.blocksMovement ){
+      if( topItemOfNewSpace.char === charMap.stairsDown.char ){
+        charMap.stairsDown.action();
+      } else if( topItemOfNewSpace.char === charMap.stairsUp.char ){
+        charMap.stairsUp.action();
+      } else {
+        updatePlayerPosition(newX, newY);
+      }
+    } else {
+      topItemOfNewSpace.bonk();
+    }
+  }
+
+  const getItemsFromFloor = ( recipient ) => {
+    const itemsHere = getFloorPoint( player.x, player.y ).map( ( item ) => {
+      item = items[item] || item;
+      const isItem = ![charMap.path.char, charMap.plainFloor.char, charMap.wall.char, charMap.void.char, charMap.player.char].includes(item.char);
+      return isItem ? item : undefined;
+    }).filter(item=>!!item);
+
+    console.log({itemsHere});
+    if(itemsHere.length === 1){
+      //TODO: test
+      let item = itemsHere[0];
+      recipient.inventory.add(item.key);
+      console.log('taking', item.key, 'from', '(', player.x, ',', player.y, ')');
+      takeFromFloorPoint( player.x, player.y, item.key); 
+    } else if( itemsHere.length > 1 ){
+      let formattedItemList = formatItemList( itemsHere );
+      
+      //todo: replace console.log w/ an abstract output to eventHistory... thing... 
+      //    and/or code for it to cut into the map display
+      console.log( formattedItemList.textList, '\nPlease select an item to take' );
+
+      currentMenuOptions = formattedItemList.dataList;
+      currentMenuAction = (key) => {
+        let selectedMenuOption = currentMenuOptions[key];
+        if( selectedMenuOption ){
+          recipient.inventory.add(selectedMenuOption.itemKey);
+          console.log('taking ', recipient.type, 'item ', `"${key}"`, selectedMenuOption.itemKey, 'from floor space', '(', player.x, ',', player.y, ')');
+          takeFromFloorPoint( player.x, player.y, selectedMenuOption.itemKey); //TODO make this function work w/ an object 
+          currentMenuAction = undefined;
+          currentMenuOptions = undefined;
+        } else if ( key === "Escape" ) {
+          console.log('You decide against touching any of these things.');
+          currentMenuAction = undefined;
+          currentMenuOptions = undefined;
+        } else {
+          console.log('Please make a valid selection');
+        }
+      };     
+
+    } else {
+      //TODO: something when there's no items... 
+      console.log( "there's nothing here" );
+    }
+  }
+
+  const keydownHandler = (event) => {
+    const { key } = event;
+    console.log({key});
+    if(currentMenuAction && Object.keys(currentMenuOptions).length){
+      currentMenuAction(key);
+    } else {
+      switch(key){
+        case "ArrowUp":
+        case "8":
+          console.log( "up" );
+          movePlayer( 0, -1 );
+          break;
+        case "ArrowDown":
+        case "2":
+          movePlayer( 0, 1 );
+          console.log( "down" );
+          break;
+        case "ArrowLeft":
+        case "4":
+          movePlayer( -1, 0 );
+          console.log( "left" );
+          break;
+        case "ArrowRight":
+        case "6":
+          movePlayer( 1, 0 );
+          console.log( "right" );
+          break;
+        case "Home":
+        case "7":
+          movePlayer( -1, -1 );
+          console.log( "upLeft" );
+          break;
+        case "PageUp":
+        case "9":
+          movePlayer( 1, -1 );
+          console.log( "upRight" );
+          break;
+        case "PageDown":
+        case "3":
+          movePlayer( 1, 1 );
+          console.log( "downRight" );
+          break;
+        case "End":
+        case "1":
+          movePlayer( -1, 1 );
+          console.log( "downLeft" );
+          break;
+        case "5":
+          //todo: game tick?
+          console.log( "wait" );
+          break;
+        // case ".": //these are currently automatic
+        // case ">":
+        //   movePlayer( 0, 0 );
+        //   console.log( "wait" );
+        //   break;
+        // case ",": //these are currently automatic
+        // case "<":
+        //   movePlayer( 0, 0 );
+        //   console.log( "wait" );
+        //   break;
+        case "g":
+          getItemsFromFloor( player );
+          break;
+        case "i":
+          player.inventory.open();
+          break;
+      }
+    }
+  };
+  window.addEventListener( "keydown", keydownHandler );
+})();
+    
+</script>
+</html>
+
+
+<!-- 
+some todo:
+provide options for player inventory
+  - drop? equip?
+make inventory interactable
+  - drop, throw, equip... etc
+optimize seed point picker and dump more data when it exceeds 100 steps
+update to distinguish between walls and void/air/rock between rooms.
+parameterize room generator to allow ensuring floor below a hole above
+  - what to do if they fall through from above after generating the lower floor?
+  - generate new spaces? how to prevent getting trapped in a pit?
+make some more room types, connection patterns
+ - round, special, big, hollow, other shapes
+ - connect in star, fully connected, extra connected
+ - generate some unconnected
+ - move room count/radius to floor data
+ - add room options and connection type to floor data
+make fog of war system
+ - ohhh gods lighting was a whole mess... ray tracing is a whole thing... 
+    even perfect lines from the center to each point on a circle at a certain radius leave gaps in the cast light... 
+    probably need to simulate higher resolution...
+make some interactable items...
+plan discovery systems... potion/scroll
+make item generation t2
+make some utilities spawn hazards
+make some monsters / "ai"?
+
+convert map over arrays?
+
+k, so... 0 always base terrain or hole? check 0 and 1?
+  - always check lowest X layers when adding an item to a space to see if it falls down?
+  - 
+
+  
+toDone:
+x "finish" room gen
+x make controllable player
+x make map hold data / more than one item per space, etc
+x make shit actually care about something besides the first index of each space
+x  -make player not erase up stairs after stepping off them or being spawned onto them
+x  -push and read last index on checks
+x  -save map.level[x].roomCenters w/ each floor
+  -make the data for each tile more like { items: [], groundEntities:x, terrain: [], floorCoverings: [], hoveringEntities: []}
+  -distinguish items / terrain / player / etc...
+x use actions from charmap
+x make item generation t0
+x make inventory 
+x make some utilities to move player 
+x print player inventory
+
+-->

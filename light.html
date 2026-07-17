@@ -9,254 +9,275 @@
 </textarea>
 
 </body>
-<script>  
+<script>    
+
+  const getPerimeterPoints = ( h, k, r ) => {
+    const perimeterPoints = [];
+    for( let x = h - r; x <= h + r; x++ ){
+      let a = -(h**2),b = 2*h*x,c = r**2,d = x**2,
+        e = Math.sqrt( a + b + c - d );
+      let y1 = Math.round(k + e);
+      const point1 = [x,y1];
+      
+      const currentPointListString = JSON.stringify(perimeterPoints);
+      perimeterPoints.push(point1);
+
+      let y2 = Math.round(k - e);
+      const point2 = [x,y2];
+      if(!currentPointListString.includes(JSON.stringify(point2)) && JSON.stringify(point2) !== JSON.stringify(point1)){
+        perimeterPoints.push(point2);
+      }
+      //console.log({point1: point1, point2: point2, k, a,b,c,d,e});
+    }
+    
+    for( let y = k - r; y <= k + r; y++ ){
+      let a = -(k**2),b = 2*k*y,c = r**2,d = y**2,
+        e = Math.sqrt( a + b + c - d );
+      let x1 = Math.round(h + e);
+      const currentPointListString = JSON.stringify(perimeterPoints);
+      const point3 = [x1,y];
+      if(!currentPointListString.includes(JSON.stringify(point3))){
+        perimeterPoints.push(point3);
+      }
+      let x2 = Math.round(h - e);
+      const point4 = [x2,y];
+      if(!currentPointListString.includes(JSON.stringify(point4)) && JSON.stringify(point4) !== JSON.stringify(point3)){
+        perimeterPoints.push(point4);
+      }
+      //console.log({point3: [x1,y], point4: [x2,y], k, a,b,c,d,e});
+    }
+    return perimeterPoints;
+  }
+  
+  const illuminatePosition = ( room, charMap, lightSourceX, lightSourceY ) => {
+    const lightingMethod = "orthogonalCrawl"; //"raycasting";//  
+    
+    const newRoom = JSON.parse(JSON.stringify(room));
+    let radius = 7;
+
+    const perimeterPoints = getPerimeterPoints( lightSourceX, lightSourceY, radius );
+    for(let i = 0; i < perimeterPoints.length; i++ ){ // radius
+      
+      const goalX = perimeterPoints[i][0],
+            goalY = perimeterPoints[i][1];
+
+      const slope = ( lightSourceY - goalY ) / ( lightSourceX - goalX ) * -1; //invert slope sign since we're dealing in top/left instead of cartesian coords 
+
+      let x = lightSourceX, y = lightSourceY, step = 0;
+      while( !(x === goalX && y === goalY ) ){
+        step++;
+
+        if(lightingMethod === "raycasting"){
+          const yIntercept = (slope * -1 * lightSourceX ) + lightSourceY;
+          if( Math.abs(slope) < 1 ){
+            if(step > radius ){
+              console.log("Max depth hit, something's fucky.");
+              break;
+            }
+            const sign1 = Math.sign( goalX - lightSourceX );
+            x = lightSourceX + (step * sign1);
+            //y = Math.round( ( x + ( sign * rayStep ) ) * slope + lightSourceX );
+            y = Math.round( ( x * slope ) + yIntercept );
+          } else {
+            const sign2 = Math.sign( goalY - lightSourceY );
+            y = lightSourceY + (step * sign2);
+            //x = Math.round( ( y + ( sign * rayStep ) ) * slope + lightSourceY );
+            x = Math.round( ( y - yIntercept ) / slope );
+          }
+        } else if ( lightingMethod === "orthogonalCrawl" ) {
+          if(step > radius *1.5){
+            console.log("Max depth hit, something's fucky.");
+            break;
+          }
+          const deltaY = ( y - goalY ),
+                deltaX = ( x - goalX ),
+                currentSlope = Math.abs( deltaY / deltaX );
+          if( currentSlope === Infinity || Math.abs(slope) < currentSlope ){
+            y -= Math.sign( deltaY );
+          } else {
+            x -= Math.sign( deltaX );
+          }
+        }
+        const pointBlocksLight = ( x, y ) => {
+          return newRoom?.[y]?.[x] === charMap.wall.char;
+          //return charMap[newRoom?.[y]?.[x]].blocksLight;
+        }
+        //check some property of the current space and decide to break or do something like push visible entities into a list to process later        
+        if( newRoom?.[y]?.[x] === charMap.wall.char ){
+          //leaveItAlone      
+          break 
+        } else if( newRoom?.[y]?.[x] != null ) {
+          //lightItUp
+          //if( newRoom[y][x] === charMap.empty.char || newRoom[y][x] === "9" ){
+            newRoom[y][x] = charMap.light.char;
+          // } else {
+          //   newRoom[y][x] = (parseInt(newRoom[y][x], 10) + 1).toString();
+          // }
+        } else {
+          //console.log( `point ( ${x}, ${y} ) is out of bounds.` );
+        }
+      
+      }
+    }
+    //console.log( {perimeterPoints, newRoom} );
+    return newRoom;
+  }
 
   const coolStuffElement = document.getElementById('coolStuff');
-  const emptyChar = ".";
-  const lightChar = "x";
-  const playerChar = "@";
-  const wallChar = "1";
+  const render = ( roomState ) => {
+    const rendered = JSON.stringify(roomState).replaceAll("],", "],\n").replace( /[[\]\",]/g, "");
+    coolStuffElement.value = rendered;
+  };
+
   const height = 50;
   const width = 50;
+
+  const charMap = {
+    empty: { char: "." },
+    player: { char: "@" },
+    light: { char: "1" },
+    wall: { char: "H" },
+  };
+
   const room = [];
 
   for( let y = 0; y <= height; y++){
     room[y] = [];
     for( let x = 0; x <= width; x++){
-      room[y][x] = room[y][x] || emptyChar;
+      room[y][x] = room[y][x] || charMap.empty.char;
     }
   }
-   
+
   //setup barriers
 
   {
-  //--------------------------
-    room[39][10] = wallChar; 
-    room[40][10] = wallChar; 
-    room[41][10] = wallChar; 
-    room[42][10] = wallChar; 
-    //room[43][10] = wallChar; 
-    room[44][10] = wallChar; 
-    room[45][10] = wallChar; 
-    room[46][10] = wallChar; 
-    room[47][10] = wallChar; 
+  //------------bottom left--------------
+    room[38][10] = charMap.wall.char; 
+    room[39][10] = charMap.wall.char; 
+    room[40][10] = charMap.wall.char; 
+    room[41][10] = charMap.wall.char; 
+    room[42][10] = charMap.wall.char; 
+    //room[43][10] = charMap.wall.char; 
+    //room[44][10] = charMap.wall.char; 
+    room[45][10] = charMap.wall.char; 
+    room[46][10] = charMap.wall.char; 
+    room[47][10] = charMap.wall.char; 
 
-    room[47][11] = wallChar; 
-    room[47][12] = wallChar; 
-    room[47][13] = wallChar; 
-    room[47][14] = wallChar; 
-    room[47][15] = wallChar; 
+    room[47][11] = charMap.wall.char; 
+    room[47][12] = charMap.wall.char; 
+    room[47][13] = charMap.wall.char; 
+    room[47][14] = charMap.wall.char; 
+    room[47][15] = charMap.wall.char; 
+    //room[47][16] = charMap.wall.char; 
+    //room[47][17] = charMap.wall.char; 
+    room[47][18] = charMap.wall.char; 
+    room[47][19] = charMap.wall.char; 
+    room[47][20] = charMap.wall.char; 
+    room[47][21] = charMap.wall.char; 
+    room[47][22] = charMap.wall.char; 
 
-    room[47][17] = wallChar; 
-    room[47][18] = wallChar; 
-    room[47][19] = wallChar; 
-    room[47][20] = wallChar; 
-    room[47][21] = wallChar; 
 
-
-    //--------------------------
-    room[5][35] = wallChar; 
-    room[6][35] = wallChar; 
-    room[7][35] = wallChar; 
-    room[8][35] = wallChar; 
-    room[9][35] = wallChar; 
-    room[10][35] = wallChar; 
+    //------------top right--------------
+    room[5][35] = charMap.wall.char; 
+    room[6][35] = charMap.wall.char; 
+    room[7][35] = charMap.wall.char; 
+    room[8][35] = charMap.wall.char; 
+    room[9][35] = charMap.wall.char; 
+    room[10][35] = charMap.wall.char; 
     
-    room[5][37] = wallChar; 
-    room[6][37] = wallChar; 
-    room[7][37] = wallChar; 
-    room[8][37] = wallChar; 
-    room[9][37] = wallChar; 
-    room[10][37] = wallChar; 
+    room[5][37] = charMap.wall.char; 
+    room[6][37] = charMap.wall.char; 
+    room[7][37] = charMap.wall.char; 
+    room[8][37] = charMap.wall.char; 
+    room[9][37] = charMap.wall.char; 
+    room[10][37] = charMap.wall.char; 
 
-    room[5][40] = wallChar; 
-    room[6][40] = wallChar; 
-    room[7][40] = wallChar; 
-    room[8][40] = wallChar; 
-    room[9][40] = wallChar; 
-    room[10][40] = wallChar; 
+    room[5][40] = charMap.wall.char; 
+    room[6][40] = charMap.wall.char; 
+    room[7][40] = charMap.wall.char; 
+    room[8][40] = charMap.wall.char; 
+    room[9][40] = charMap.wall.char; 
+    room[10][40] = charMap.wall.char; 
 
-    //--------------------------
-    room[5][5] = wallChar; 
-    room[5][6] = wallChar; 
-    room[5][7] = wallChar; 
-    room[5][8] = wallChar; 
-    room[5][9] = wallChar; 
-    room[5][10] = wallChar; 
+    //------------top left--------------
+    room[5][5] = charMap.wall.char; 
+    room[5][6] = charMap.wall.char; 
+    room[5][7] = charMap.wall.char; 
+    room[5][8] = charMap.wall.char; 
+    room[5][9] = charMap.wall.char; 
+    room[5][10] = charMap.wall.char; 
 
-    room[7][5] = wallChar; 
-    room[7][6] = wallChar; 
-    room[7][7] = wallChar; 
-    room[7][8] = wallChar; 
-    room[7][9] = wallChar; 
-    room[7][10] = wallChar; 
+    room[7][5] = charMap.wall.char; 
+    room[7][6] = charMap.wall.char; 
+    room[7][7] = charMap.wall.char; 
+    room[7][8] = charMap.wall.char; 
+    room[7][9] = charMap.wall.char; 
+    room[7][10] = charMap.wall.char; 
 
-    room[10][5] = wallChar; 
-    room[10][6] = wallChar; 
-    room[10][7] = wallChar; 
-    room[10][8] = wallChar; 
-    room[10][9] = wallChar; 
-    room[10][10] = wallChar;  
+    room[10][5] = charMap.wall.char; 
+    room[10][6] = charMap.wall.char; 
+    room[10][7] = charMap.wall.char; 
+    room[10][8] = charMap.wall.char; 
+    room[10][9] = charMap.wall.char; 
+    room[10][10] = charMap.wall.char;  
 
-    //--------------------------  
-    room[40][40] = wallChar; 
-    room[40][41] = wallChar; 
-    room[40][42] = wallChar; 
-    room[40][43] = wallChar; 
+    //-----------bottom right---------------  
+    room[40][40] = charMap.wall.char; 
+    room[40][41] = charMap.wall.char; 
+    room[40][42] = charMap.wall.char; 
+    room[40][43] = charMap.wall.char; 
     
-    room[40][46] = wallChar; 
-    room[40][47] = wallChar;  
-    room[40][48] = wallChar;  
-    room[40][49] = wallChar; 
+    room[40][46] = charMap.wall.char; 
+    room[40][47] = charMap.wall.char;  
+    room[40][48] = charMap.wall.char;  
+    room[40][49] = charMap.wall.char; 
     
-    room[37][43] = wallChar; 
-    room[37][44] = wallChar; 
-    room[37][45] = wallChar; 
-    room[37][46] = wallChar; 
+    room[37][43] = charMap.wall.char; 
+    room[37][44] = charMap.wall.char; 
+    room[37][45] = charMap.wall.char; 
+    room[37][46] = charMap.wall.char; 
 
-    room[43][43] = wallChar; 
-    room[43][44] = wallChar; 
-    room[43][45] = wallChar; 
-    room[43][46] = wallChar; 
+    room[43][43] = charMap.wall.char; 
+    room[43][44] = charMap.wall.char; 
+    room[43][45] = charMap.wall.char; 
+    room[43][46] = charMap.wall.char; 
+
+    //-----------center--------------- 
+    // room[24][25] = charMap.wall.char; 
+    // room[24][24] = charMap.wall.char; 
+    // room[24][23] = charMap.wall.char; 
+    // room[24][22] = charMap.wall.char;  
+    // room[24][21] = charMap.wall.char;  
+    // room[24][20] = charMap.wall.char; 
+
+    // room[25][25] = charMap.wall.char; 
+    
+    // room[26][25] = charMap.wall.char; 
+    // room[26][24] = charMap.wall.char; 
+    // room[26][23] = charMap.wall.char; 
+    // room[26][22] = charMap.wall.char; 
+    // room[26][21] = charMap.wall.char; 
+    // room[26][20] = charMap.wall.char; 
   }
 
-  const lightRadius = 5;
   const player = {
-    x: 24, //Math.round(0.5 * width),
-    y: 25  //Math.round(0.5 * height)
-  };
-
-  const isInBounds = ( x, y ) => {
-    return x >= 0 && x <= width && y >= 0 && y <= height;
-  }
-
-  const getPointOnCircleAroundCenterAtRadius = ( a, b, r, sign, radiusOffset ) => {
-    const x = a + radiusOffset,
-      yPrecursor = ( a**2 * -1 ) + // -x^2
-          ( 2 * a * x ) + // 2ax 
-          (r)**2 - // r^2
-          x**2 // x^2
-      y = b + Math.round( 
-        Math.sqrt( 
-          Math.abs( yPrecursor )
-          //yPrecursor
-        ) * sign
-      );
-
-      /*
-          const x = a + radiusOffset,
-      negASquared = ( a**2 * -1 ),
-      twoAX = ( 2 * a * x ),
-      rSquared = (r)**2,
-      yPrecursor = negASquared + // -a^2
-          twoAX + // 2ax 
-          rSquared - // r^2
-          x//**2 // x
-      y = b + Math.round(
-        Math.sqrt( 
-          //Math.abs( yPrecursor )
-          yPrecursor
-        ) * sign
-      );
-      */
-    if( !x || !y ){
-      console.log( { x, y, r, sign, ro: radiusOffset, yp: yPrecursor } );
-    }
-    return { x, y }; 
-  }
-
-  // Cast a ray from start to end, illuminating tiles and stopping at walls
-  const castRay = (startX, startY, endX, endY, newRoom) => {
-    const dx = Math.abs(endX - startX);
-    const dy = Math.abs(endY - startY);
-    const sx = startX < endX ? 1 : -1;
-    const sy = startY < endY ? 1 : -1;
-    let err = dx - dy;
-    let x = startX;
-    let y = startY;
-    
-    while(true) {
-      // Check bounds
-      if(!isInBounds(x, y)) {
-        break;
-      }
-      
-      // Stop if we hit a wall
-      if(newRoom[y][x] === wallChar) {
-        break;
-      }
-      
-      // Illuminate this tile
-      if(newRoom[y][x] !== playerChar) {
-        newRoom[y][x] = lightChar;
-      }
-      
-      // Stop if we've reached the end point
-      if(x === endX && y === endY) {
-        break;
-      }
-      
-      // Bresenham's line algorithm step
-      const e2 = 2 * err;
-      if(e2 > -dy) {
-        err -= dy;
-        x += sx;
-      }
-      if(e2 < dx) {
-        err += dx;
-        y += sy;
-      }
-    }
-  };
-
-  const illuminatePosition = ( x, y ) => {
-    const newRoom = JSON.parse(JSON.stringify(room));
-    
-    // Illuminate the player's position
-    newRoom[y][x] = playerChar;
-    
-    // For small radii, check all tiles within the radius and cast rays to each
-    // This ensures no gaps in coverage
-    const radiusSquared = lightRadius * lightRadius;
-    
-    // Check all tiles within the radius
-    for(let checkY = y - lightRadius; checkY <= y + lightRadius; checkY++) {
-      for(let checkX = x - lightRadius; checkX <= x + lightRadius; checkX++) {
-        // Skip if out of bounds
-        if(!isInBounds(checkX, checkY)) {
-          continue;
-        }
-        
-        // Calculate distance squared (avoiding square root for performance)
-        const dx = checkX - x;
-        const dy = checkY - y;
-        const distSquared = dx * dx + dy * dy;
-        
-        // Only check tiles within the radius
-        if(distSquared <= radiusSquared) {
-          // Cast a ray to this tile
-          castRay(x, y, checkX, checkY, newRoom);
-        }
-      }
-    }
-    
-    return newRoom;
-  };
-    
-  const render = ( roomState ) => {
-    const rendered = JSON.stringify(roomState).replaceAll("],", "],\n").replace( /[[\]\",]/g, "");
-    coolStuffElement.value = rendered;
-    //console.log( rendered );
+    x: 24,
+    y: 25 
   };
 
   const movePlayer = ( x, y ) => {
-    //console.log( `moving to ( x: ${x}, y: ${y})`, room[player.y] );
-    room[player.y][player.x] = emptyChar;
+    if(room?.[player?.y]?.[player?.x]){
+      room[player.y][player.x] = charMap.empty.char;
+    }
     player.y += y;
     player.x += x;
-    room[player.y][player.x] = playerChar;
-    
-    render( illuminatePosition(player.x, player.y) );
+    if(room?.[player?.y]?.[player?.x]){
+      room[player.y][player.x] = charMap.player.char;
+    }
+    console.time('lightItUp');
+    const thing =  illuminatePosition(room, charMap, player.x, player.y);
+    console.timeEnd('lightItUp');
+    render( thing );
   }
 
   //calls illuminate AND render
@@ -312,4 +333,3 @@
       
 </script>
 </html>
-      

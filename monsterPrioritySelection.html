@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<title>monster priority selection<title>
+    <script>
+
+      const monsters = [
+        {
+          name: "kobold",
+          x: 3,
+          y: 3,
+          hp: 20,
+          stats: [armor],
+          getPriorities: () => {
+            //function so priorities can change depending on conditions
+            //TODO: mark these up to include whether to seek or flee the item... 
+            ['@', '†', 'd']
+          },
+          equipment,
+          inventory,
+        },
+        {}
+      ];
+
+      const localArea = [
+        ['.', '.', '1', '1', '1', '1', '1'],
+        ['.', '.', '1', '.', '@', '1', '.'],
+        ['1', '1', '1', '.', '.', '.', '.'],
+        ['1', 'd', '.', 'M', '†', '1', '†'],
+        ['1', '.', '1', '1', '1', '1', '.'],
+        ['1', '.', '.', 's', '.', '1', '.'],
+        ['1', '.', '.', '.', '.', '1', '.'],
+      ];
+
+      const itemsInLightRadius = [
+        { y: 3, x: 4, char: '†' },
+        //{y:3,x:6,char:'†'},in then dark
+        //{y:5,x:3,char:'s'},in then dark
+        { y: 3, x: 1, char: 's' },
+        { y: 1, x: 4, char: '@' },
+      ]
+
+      const getOpenSpaceAdjacentToMonster = () => {
+
+      };
+
+      const pickTarget = (monster) => {
+        const monsterPriorities = monster.getPriorities();
+        const topPriority = monsterPriorities.find((priority) => {
+          return !!itemsInLightRadius.find(item => items.char === priority);
+        });
+        return topPriority || getOpenSpaceAdjacentToMonster();
+      }
+    </script>
+
+</html>

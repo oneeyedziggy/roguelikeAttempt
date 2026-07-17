@@ -1,0 +1,76 @@
+
+<html>
+    <title>lightTest2</title>
+<script>
+  const player = {
+    x: 4, 
+    y: 4
+  };
+  let radius = 4;
+  const getRadiusPerimeterPoints = ( radius ) => {
+    const perimeterPoints = [];
+    for( let pointX = player.x + (radius * -1); pointX <= player.x + radius; pointX++ ){
+      perimeterPoints.push( [ pointX , player.y + radius ], [ pointX , player.y - radius ]);
+    }
+
+    for( let pointY = player.y + 1 + (radius * -1); pointY <= player.y + radius - 1; pointY++ ){
+      perimeterPoints.push( [ player.x + radius , pointY ], [ player.x - radius , pointY ]);
+    }
+    return perimeterPoints;
+  }
+
+  const place = [
+    [0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0],
+    [0,0,1,1,0,0,0,0,0],
+    [0,0,1,0,0,0,0,0,0],
+    [0,0,0,0,8,1,0,0,0],
+    [0,0,1,0,0,0,0,0,0],
+    [0,0,0,1,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0],
+  ]
+  const light = [
+    [0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0],
+    [0,0,1,1,0,0,0,0,0],
+    [0,0,1,0,0,0,0,0,0],
+    [0,0,0,0,8,1,0,0,0],
+    [0,0,1,0,0,0,0,0,0],
+    [0,0,0,1,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0],
+  ];
+
+  const perimeterPoints = getRadiusPerimeterPoints(radius);
+
+  for(let i = 0; i < perimeterPoints.length; i++ ){ // radius
+    const goalX = perimeterPoints[i][0],
+          goalY = perimeterPoints[i][1];
+    let x = player.x, y = player.y, escapeLimit = 0;
+    while( !(x === goalX && y === goalY) ){
+      if(escapeLimit > 1000){
+          debugger;
+          break;
+      }
+      //move from center towards goal in orthogonal steps
+      if( Math.abs( y - goalY ) > Math.abs( x - goalX ) ){
+          y -= Math.sign( y - goalY );
+      } else {
+          x -= Math.sign( x - goalX );
+      }
+
+      //check some property of the current space and decide to break or do something like push visible entities into a list to process later        
+      if( place?.[x]?.[y] === 1){ //.blocksLight ){      
+        break
+      } else if( light?.[x]?.[y] !== null ) {
+        light[x][y] = 2;
+      } else {
+        console.log( `point ( ${x}, ${y} ) is out of bounds.` );
+      }
+      escapeLimit++;
+    }
+  }
+  console.log( {perimeterPoints, place, light} );
+</script>
+</html>
